@@ -7,6 +7,8 @@ Plan: docs/research/superpowers/plans/2026-11-28-param-survey.md
 import sys
 from pathlib import Path
 
+import numpy as np
+
 REPO = Path(__file__).resolve().parent.parent
 for p in (REPO, REPO / "scripts"):
     if str(p) not in sys.path:
@@ -320,3 +322,136 @@ def test_t9_carries_its_own_fx_state():
     assert apply["FX2Type"] == 5.0          # qpat Delay enum
     assert ("FX2Type", 5.0) in SETUPS["T9"].verify(0.5)
     assert SETUPS["T9"].fx == "none"        # runner must not dry/override it
+
+
+# ---- Task 9: session-4 M/FX-row setup builders -----------------------------
+
+def test_m_builders_place_the_parameter_byte():
+    cases = [("M1", 263, 96), ("M2", 263, 96), ("M3", 263, 96), ("M4", 87, 96),
+             ("M5", 27, 96), ("M6", 9, 96), ("M7", 124, 96), ("M8", 95, 96),
+             ("L7", 130, 96), ("L8", 145, 96), ("L9", 130, 96), ("L10", 150, 96)]
+    for rid, idx, val in cases:
+        assert SETUPS[rid].bf_sdata(val)[idx] == val, rid
+
+
+def test_m_row_contexts():
+    s = SETUPS["M1"].bf_sdata(96)
+    assert s[261] == 30 and s[262] == 1          # Mod1 = MAXIMUM -> O1 Pitch
+    s = SETUPS["M2"].bf_sdata(96)
+    assert s[261] == 1 and s[262] == 0           # Mod1 = LFO1 -> Pitch
+    s = SETUPS["M3"].bf_sdata(96)
+    assert s[262] == 20 and s[8] == 2 and s[78] == 64    # F1 Cutoff dest, saw, 440 Hz
+    assert (s[264], s[265], s[266]) == (1, 0, 74)       # ref vibrato row 2 (A9 lock-in)
+    s = SETUPS["M4"].bf_sdata(96)
+    assert s[199] == 0 and s[202] == 127 and s[205] == 127   # fast attack, sustain full
+    s = SETUPS["M5"].bf_sdata(96)
+    assert s[8] == 0 and s[24] == 1 and s[63] == 127   # osc1 off, osc2 pulse, audible
+    assert s[26] == 1 and s[161] == 20                 # PWM src LFO1, speed 20 (A1)
+    s = SETUPS["M6"].bf_sdata(96)
+    assert s[8] == 1 and s[61] == 127                 # osc1 pulse audible
+    s = SETUPS["M7"].bf_sdata(96)
+    assert s[123] == 1                                 # Amp mod source = LFO 1
+    s = SETUPS["M8"].bf_sdata(96)
+    assert s[94] == 30                                 # Pan source = MAXIMUM (constant)
+    s = SETUPS["L7"].bf_sdata(96)
+    assert s[128] == 1 and s[129] == 64 and s[131] == 64   # FX1 chorus, mix/depth mid
+    s = SETUPS["L8"].bf_sdata(96)
+    assert s[144] == 8 and s[148] == 64                # FX2 reverb, decay mid
+    s = SETUPS["L10"].bf_sdata(96)
+    assert s[144] == 6 and s[145] == 100               # FX2 delay, mix fixed
+
+
+def test_m_converts_match_shipped():
+    from bloridium import qpat_map as qm
+    assert SETUPS["M1"].convert(96) == qm.amt_bipolar(96)
+    assert SETUPS["M2"].convert(112) == qm.amt_bipolar(112)
+    assert SETUPS["M3"].convert(127) == qm.amt_bipolar(127)
+    assert SETUPS["M4"].convert(103) == qm.norm(103)
+    assert SETUPS["M5"].convert(127) == qm.amt_bipolar(127)
+    assert SETUPS["M6"].convert(127) == qm.norm(127) * 0.5      # PW *0.5 shipped
+    assert SETUPS["M7"].convert(96) == qm.amt_bipolar(96)
+    assert SETUPS["M8"].convert(127) == qm.bipolar_amount_full(127)
+    assert SETUPS["L7"].convert(32) == qm.norm(32)
+    assert SETUPS["L8"].convert(32) == qm.norm(32)
+    assert SETUPS["L9"].convert(96) == qm.norm(96)
+    assert SETUPS["L10"].convert(64) == qm.norm(64)
+
+
+def test_m_matrix_rows_use_runtime_enums():
+    from bloridium import qpat_map as qm
+    a = SETUPS["M1"].irr_apply(0.6)
+    assert a["MatrixSrc1"] == qm.MATRIX_SRC["Constant"]
+    assert a["MatrixDst1"] == qm.MATRIX_DST["Osc1 Pitch"]
+    assert a["MatrixAmount1"] == 0.6
+    a = SETUPS["M2"].irr_apply(0.6)
+    assert a["MatrixSrc1"] == qm.MATRIX_SRC["LFO 1"]
+    assert a["MatrixDst1"] == qm.MATRIX_DST["Pitch"]
+    a = SETUPS["M3"].irr_apply(0.6)
+    assert a["MatrixDst1"] == qm.MATRIX_DST["Filter1 Cutoff"]
+    a = SETUPS["M5"].irr_apply(0.6)
+    assert a["MatrixDst21"] == qm.MATRIX_DST["WF2 Warp"]       # hard-wired slot 21
+    assert a["Osc2Type"] == qm.OSC_TYPE["Waveform"]            # pulse context carried
+    assert a["Osc2WaveformShape"] == qm.WF_SHAPE["Square"]
+    assert a["Osc2Vol"] == 1.0
+    a = SETUPS["M7"].irr_apply(0.6)
+    assert a["MatrixSrc2"] == qm.MATRIX_SRC["LFO 1"]           # amp row lands at slot 2
+    assert a["MatrixDst2"] == qm.MATRIX_DST["Volume"]
+    a = SETUPS["M8"].irr_apply(0.9)
+    assert a["MatrixSrc21"] == qm.MATRIX_SRC["Constant"]
+    assert a["MatrixDst21"] == qm.MATRIX_DST["Filter1 Pan"]
+    for rid, key in (("L7", "ChorusSpeed"), ("L8", "ReverbGain"),
+                     ("L9", "FlangerSpeed"), ("L10", "DelayFeed")):
+        assert key in SETUPS[rid].irr_apply(0.5), rid
+    # the parameter under test is always in the verify list
+    for rid, key in (("M1", "MatrixAmount1"), ("M2", "MatrixAmount1"),
+                     ("M3", "MatrixAmount1"), ("M4", "Filter1EnvAmount"),
+                     ("M5", "MatrixAmount21"), ("M6", "Osc1WaveformPW"),
+                     ("M7", "MatrixAmount2"), ("M8", "MatrixAmount21"),
+                     ("L7", "ChorusSpeed"), ("L8", "ReverbGain"),
+                     ("L9", "FlangerSpeed"), ("L10", "DelayFeed")):
+        assert any(k == key for k, _ in SETUPS[rid].verify(0.6)), rid
+
+
+def test_m_fx_rows_carry_their_own_fx_state():
+    for rid in ("L7", "L8", "L9", "L10"):
+        assert SETUPS[rid].fx == "none", rid
+
+
+def test_m8_is_stereo_and_pan_estimator():
+    assert SETUPS["M8"].stereo is True
+    rng = np.random.default_rng(1)
+    L = rng.normal(0, 0.1, 4800)
+    m = SETUPS["M8"].estimator(L, L * 0.5, L, L * 0.5)  # same balance both devices
+    assert abs(m["bf"]) > 5.0 and abs(m["irr"] - m["bf"]) < 1e-9
+
+
+def test_session4_keeps_raw_and_t_followups():
+    for rid in ("M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "L7", "L8"):
+        assert SETUPS[rid].keep_raw, rid          # session-2 lesson: save the audio
+    for rid in ("T1", "T2", "T4", "T7", "T8", "T9"):   # estimator-open follow-ups
+        assert SETUPS[rid].keep_raw, rid
+
+
+def test_m123_irr_axes_reach_the_high_amount_region():
+    for rid in ("M1", "M2", "M3"):
+        assert min(ROWS[rid].irr_sweep) > 0.748, rid
+
+
+def test_session4_seeds():
+    # M1: MATRIX_PITCH_CAL as IR device-scale anchors; 1.0 stays fresh
+    assert len(SEEDS["M1"]) == 7
+    assert all(r["axis"] == "irr" and "MATRIX_PITCH_CAL" in r["provenance"]
+               for r in SEEDS["M1"])
+    assert 1.0 not in [r["value"] for r in SEEDS["M1"]]
+    # M2: A8 direct table minus raw 127 (doc: trackers saturate there)
+    assert len(SEEDS["M2"]) == 8
+    assert 127.0 not in [r["value"] for r in SEEDS["M2"]]
+    # M3: A9 direct table <= 103 (the confirmed region only)
+    assert len(SEEDS["M3"]) == 6
+    assert max(r["value"] for r in SEEDS["M3"]) == 103.0
+    # L8: A3 reverb mix table
+    assert [r["value"] for r in SEEDS["L8"]] == [0.0, 32.0, 64.0, 127.0]
+    # M4/M5/M8: NO seeds - A10/A1/Test-E fail the spec's admission criteria
+    # (unverified applies / a similarity metric, not a position quantity)
+    assert not SEEDS.get("M4") and not SEEDS.get("M5") and not SEEDS.get("M8")
+

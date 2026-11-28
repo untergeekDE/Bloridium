@@ -145,24 +145,40 @@ ROWS: dict[str, Row] = {
     # --- Session 4 - mod depths & FX ------------------------------------
     "M1": Row("M1", "Matrix->Pitch amount -> Constant->Osc1Pitch", 4, "mod_pitch",
               (64, 77, 90, 103, 116, 127), 64,
+              irr_sweep=(0.80, 0.90, 1.00),
               reuse=("doc:MATRIX_PITCH_CAL-2026-11-21",), spot=True,
-              notes="static semitones via heterodyne; spot + IR high-amount region check"),
+              notes="static semitones via FFT peak (shifts reach +24 semi - "
+                    "heterodyne would lose lock); spot + IR high-amount region "
+                    "> 0.748 (beyond the convertible range)"),
     "M2": Row("M2", "LFO->Pitch depth (direct + matrix)", 4, "mod_pitch",
               (64, 72, 80, 88, 96, 104, 112, 120, 127), 64,
+              irr_sweep=(0.80, 0.90, 1.00),
               reuse=("doc:LFO-PITCH-CALIB-2026-11-26",),
-              notes="A8 covers 64-127 both paths; NEW: Iridium device-scale axis > 0.748"),
+              notes="A8 covers 64-127 both paths (direct==matrix, readback-verified); "
+                    "NEW: Iridium device-scale axis > 0.748; raw 127 stays fresh "
+                    "(doc: both trackers saturate there)"),
     "M3": Row("M3", "LFO->F1/F2 Cutoff depth", 4, "mod_cutoff",
               (64, 72, 80, 88, 96, 104, 112, 120, 127), 64,
+              irr_sweep=(0.80, 0.90, 1.00),
               reuse=("doc:LFO-CUTOFF-CALIB-2026-11-26",),
-              notes="confirmed <= raw 103 / <= 0.75; NEW: IR axis > 0.75 (A9b unblock)"),
+              notes="confirmed <= raw 103 / <= 0.75; NEW: IR axis > 0.75 (A9b "
+                    "unblock - A9's inert rows were readback-verified, this "
+                    "sweep decides whether dst 109 works at deep amounts)"),
     "M4": Row("M4", "Filter Env Amount -> FilterNEnvAmount", 4, "mod_pitch",
               (64, 77, 90, 103, 116, 127), 64,
               reuse=("doc:FILTER-ENV-2026-11-27",),
-              notes="peak (transient) AND sustained cutoff position separately; sub-conditions sustain 1.0/0.5"),
+              notes="A10 prior context only - NOT imported (IR applies were "
+                    "unverified/may have been swallowed, the doc's own "
+                    "correction); the fresh verified sweep un-confounds A10. "
+                    "Sustained centroid + transient peak; sustain-0.5 "
+                    "sub-condition deferred (runner has no sub-conditions)"),
     "M5": Row("M5", "PWM Amount -> WF Warp", 4, "mod_cutoff",
               (0, 32, 64, 96, 127), 64,
               reuse=("doc:TODO-MEASURE-pulse_amt-2026-11-21",),
-              notes="converter bug: amt!=0 should be amt!=64 (bipolar, 64=neutral) - document, do not fix here"),
+              notes="A1 prior context only - NOT imported (IR modulation flat "
+                    "~0.2 at EVERY amount incl. neutral = the swallowed-apply "
+                    "signature). Converter bug: amt!=0 should be amt!=64 "
+                    "(bipolar, 64=neutral) - document, do not fix here"),
     "M6": Row("M6", "Pulsewidth static -> OscNWaveformPW / WT Position", 4, "level",
               (0, 32, 64, 96, 127), 64,
               notes="harmonic ratios vs PW, pulse osc; wavetable-mode position spot-check on Osc 1"),
@@ -172,14 +188,23 @@ ROWS: dict[str, Row] = {
     "M8": Row("M8", "Filter Pan amount -> matrix->F1 Pan", 4, "level",
               (0, 64, 127), 64,
               reuse=("doc:Test-E-2026-11-21",),
-              notes="stereo balance; Test E cos 0.997/0.998 at 0%/100%"),
+              notes="Test E is a cos similarity (0.997/0.998 at the extremes), "
+                    "not a pan-position quantity - not importable; measured "
+                    "fresh instead (stereo L/R balance, only 3 values). "
+                    "Shipped mapping: bipolar_amount_full (divisor 127)"),
     "L7": Row("L7", "FX Chorus Rate/Depth/Mix -> Chorus*", 4, "rate",
               (0, 32, 64, 96, 127), 64,
-              notes="sub-quantities: rate (rate class), depth (mod_cutoff), mix (level); AM demod window >= 60 ms"),
+              notes="sweep axis = Effect 1 Parameter 1 (speed; the rate-class "
+                    "primary); mix/depth fixed mid - the AM depth at the "
+                    "measured rate rides along as an extra measure; the mix "
+                    "mapping (ChorusDryWet=norm) is the A3-verified pattern"),
     "L8": Row("L8", "Reverb Mix/Decay -> ReverbGain/ReverbTime", 4, "level",
               (0, 32, 64, 96, 127), 64, quiet=True,
               reuse=("doc:todo_measure_reverb-2026-11-21",),
-              notes="mix table imported (A3); NEW: decay"),
+              notes="sweep axis = Effect 2 Mix (A3-comparable tail level, "
+                    "seeded 0/32/64/127); the DECAY slope (dB/s over the "
+                    "tail, ReverbTime fixed mid) is the NEW measure riding "
+                    "along in the same captures"),
     "L9": Row("L9", "Flanger/Phaser Rate/Depth/Mix (stretch)", 4, "rate",
               (0, 32, 64, 96, 127), 64, stretch=True,
               notes="same estimators as L7; session 4 only if time permits"),
@@ -744,7 +769,8 @@ def _register_session2() -> None:
         convert=qm.norm,
         estimator=lambda b, i: {"bf": _stage_time(b, "attack"),
                                 "irr": _stage_time(i, "attack")},
-        capture_cfg={"dur": 3.5, "pre": 0.05})
+        capture_cfg={"dur": 3.5, "pre": 0.05},
+        keep_raw=True)
 
     SETUPS["T2"] = RowSetup(
         bf_sdata=lambda v: _f_isolation({211: 0, 213: int(v), 214: 10, 217: 32}),
@@ -753,7 +779,8 @@ def _register_session2() -> None:
         convert=qm.norm,
         estimator=lambda b, i: {"bf": _stage_time(b, "decay"),
                                 "irr": _stage_time(i, "decay")},
-        capture_cfg={"dur": 4.0, "pre": 0.05})
+        capture_cfg={"dur": 4.0, "pre": 0.05},
+        keep_raw=True)
 
     SETUPS["T3"] = RowSetup(
         bf_sdata=lambda v: _f_isolation({211: 0, 213: 48, 214: 127, 217: int(v)}),
@@ -778,7 +805,8 @@ def _register_session2() -> None:
         convert=qm.norm,
         estimator=_est_filter_env,
         capture_cfg={"dur": 5.0},
-        capture_fn=_capture_release)
+        capture_fn=_capture_release,
+        keep_raw=True)
 
     SETUPS["T5"] = RowSetup(
         bf_sdata=lambda v: _f_isolation({8: 2, 58: 1, 53: 1, 56: 0, 57: int(v)}),
@@ -806,7 +834,8 @@ def _register_session2() -> None:
         verify=lambda v: [("Lfo1Attack", float(v)), ("Lfo1Decay", 1.0)],
         convert=lambda raw: max(0.0, (int(raw) - 64) / 63.0),
         estimator=_est_fade,
-        capture_cfg={"dur": 6.0})
+        capture_cfg={"dur": 6.0},
+        keep_raw=True)
 
     SETUPS["T8"] = RowSetup(
         bf_sdata=lambda v: _f_isolation({161: int(v), 163: 1, 50: 1, 51: 80, 167: 64}),
@@ -816,7 +845,8 @@ def _register_session2() -> None:
         convert=lambda raw: float(qm.iridium_sync_ratio_index(
             qm.blofeld_lfo_clock_beats(int(raw)))),
         estimator=lambda b, i: {"bf": _lfo_rate(b), "irr": _lfo_rate(i)},
-        capture_cfg={"dur": 7.0})
+        capture_cfg={"dur": 7.0},
+        keep_raw=True)
 
     SETUPS["T9"] = RowSetup(
         # BF: Effect 2 = Delay (Blofeld enum 6), mix ~100, free time p4 (sdata 149)
@@ -827,7 +857,7 @@ def _register_session2() -> None:
         convert=None,                       # no shipped mapping - the finding
         estimator=_est_echo,
         capture_cfg={"dur": 3.5, "f0_expected": 0},
-        fx="none")
+        fx="none", keep_raw=True)
 
     # --- seeds (curated research-doc values, spec reuse map) ---
     SEEDS.setdefault("T5", [])
@@ -1158,6 +1188,437 @@ def _register_session1() -> None:
     # documented in the registry reuse tags; the fresh sweep is the data)
 
 
+# ---- Session 4 setups: M rows (mod depths) & FX rows -----------------------
+#
+# Admission rulings (2026-11-28, spec reuse rules):
+# - M2/M3 seeds import (A8/A9 2026-11-26): those campaigns used readback
+#   verification + retry -> admitted. M2 raw 127 stays fresh (doc: trackers
+#   saturate); M3 imports only <= 103 (the confirmed region).
+# - M4 (A10), M5 (A1) do NOT import: both predate the 2026-11-26 QUIR-garbage
+#   fix, no per-condition readback - the docs' own corrections flag the IR
+#   data as confounded (A10 "may have been swallowed"; A1's IR modulation is
+#   flat ~0.2 at EVERY amount incl. neutral = the swallowed-apply signature).
+# - M8 (Test E) does not import: cos similarity is not a pan-position
+#   quantity; measured fresh instead (3 values).
+# - L8 imports the A3 mix table (the IR tail tracks the mix - not the
+#   swallowed signature; FX types were apply_fx-verified).
+
+def _est_static_semi(bf_x, irr_x) -> dict:
+    """Static pitch shift in semitones via FFT peak (M1: Constant -> Osc1
+    Pitch). Shifts reach +24 semi - far beyond the heterodyne band - so the
+    FFT peak is the tracker (the MATRIX_PITCH_CAL methodology)."""
+    def semi(x):
+        hz = _fft_peak_hz(np.asarray(x, dtype=np.float64), _sr())
+        return 12.0 * float(np.log2(max(hz, 10.0) / NOTE_HZ))
+    return {"bf": semi(bf_x), "irr": semi(irr_x)}
+
+
+def _est_vib_depth(bf_x, irr_x) -> dict:
+    """LFO->Pitch vibrato depth in semitones (M2, calib_lfo_pitch pattern:
+    heterodyne instant pitch, depth = robust p2p/2)."""
+    from calib_lfo_pitch import depth_and_rate, inst_pitch_semi
+
+    def d(x):
+        depth, _ = depth_and_rate(inst_pitch_semi(np.asarray(x, dtype=np.float64)))
+        return float(depth)
+    return {"bf": d(bf_x), "irr": d(irr_x)}
+
+
+def _est_cutoff_lock_db(bf_x, irr_x) -> dict:
+    """LFO->cutoff lock-in depth in dB (M3, calib_lfo_cutoff pattern). The
+    tiny reference vibrato (Mod 2, +6 raw steps) carries the exact LFO rate
+    per side; the centroid lock-in at that rate is drift-orthogonal (the A9
+    first round measured drift, not depth)."""
+    from calib_lfo_cutoff import centroid_track, cent_lockin, lfo_rate_from_pitch
+
+    def d(x):
+        x = np.asarray(x, dtype=np.float64)
+        rate = lfo_rate_from_pitch(x)
+        return float(cent_lockin(centroid_track(x), rate))
+    return {"bf": d(bf_x), "irr": d(irr_x)}
+
+
+def _est_env_sustain(bf_x, irr_x) -> dict:
+    """Sustained centroid + transient peak in Hz (M4). Sustained = mean
+    centroid >= 1.5 s after onset (the A10 protocol); the peak shows the
+    transient the Iridium DOES carry (A10 panel check)."""
+    def both(x):
+        traj = _centroid_traj(x)
+        if len(traj) < 200:
+            return float("nan"), float("nan")
+        sust = float(np.mean(traj[150:]))              # >= 1.5 s
+        peak = float(np.max(traj[:150]))               # the transient region
+        return sust, peak
+    (sb, pb), (si, pi) = both(bf_x), both(irr_x)
+    return {"bf": sb, "irr": si, "bf_peak": pb, "irr_peak": pi}
+
+
+def _est_timbre_mod(bf_x, irr_x) -> dict:
+    """Timbre movement = frame-wise log-spectrum std (M5, the A1 metric:
+    how much the PWM-driven spectrum moves per frame)."""
+    from profile_todo_measure import modulation_depth
+    return {"bf": float(modulation_depth(np.asarray(bf_x, dtype=np.float64))),
+            "irr": float(modulation_depth(np.asarray(irr_x, dtype=np.float64)))}
+
+
+def _est_pulse_ratio(bf_x, irr_x) -> dict:
+    """2nd/3rd harmonic ratio in dB (M6 static PW): the duty cycle moves it -
+    at 50 % duty (PW 127) the 2nd harmonic dips to nothing, at narrow pulses
+    it approaches the 3rd. Gain-independent band ratio."""
+    import _measure as M
+    sr = _sr()
+
+    def h(x):
+        x = np.asarray(x, dtype=np.float64)
+        h2 = M.band_level_db(x, 2 * NOTE_HZ - 15, 2 * NOTE_HZ + 15, sr)
+        h3 = M.band_level_db(x, 3 * NOTE_HZ - 15, 3 * NOTE_HZ + 15, sr)
+        return h2 - h3
+    return {"bf": h(bf_x), "irr": h(irr_x)}
+
+
+def _env_db_frames(x) -> np.ndarray:
+    """10 ms RMS envelope frames in dB (M7/L7/L8/L9/L10)."""
+    sr = _sr()
+    fr = max(1, int(0.01 * sr))
+    x = np.asarray(x, dtype=np.float64)
+    n = len(x) // fr
+    if n < 4:
+        return np.array([])
+    return 20 * np.log10(np.sqrt(np.mean(
+        x[:n * fr].reshape(n, fr) ** 2, axis=1)) + 1e-12)
+
+
+def _lockin_db(env_db: np.ndarray, rate: float) -> float:
+    """Envelope modulation depth in dB p2p at `rate` (lock-in: drift and
+    noise at other rates are orthogonal)."""
+    if len(env_db) < 8 or rate <= 0:
+        return float("nan")
+    t = np.arange(len(env_db)) * 0.01
+    y = env_db - env_db.mean()
+    c = np.cos(2 * np.pi * rate * t)
+    s = np.sin(2 * np.pi * rate * t)
+    amp = 2 * abs(np.sum(y * (c - 1j * s))) / len(y)
+    return float(2 * amp)
+
+
+def _est_am_depth_db(bf_x, irr_x) -> dict:
+    """Tremolo depth in dB (M7): the rate is found PER DEVICE (the T6 finding
+    says the IR LFO runs 2-4x slower - each side locks to its own rate)."""
+    import _measure as M
+
+    def d(x):
+        x = np.asarray(x, dtype=np.float64)
+        rate = M.am_rate_hz(x, sr=M.SR)
+        return _lockin_db(_env_db_frames(x), rate)
+    return {"bf": d(bf_x), "irr": d(irr_x)}
+
+
+def _est_pan_db(bfL, bfR, irrL, irrR) -> dict:
+    """Static L/R balance in dB (M8, stereo estimator - a pan is invisible
+    in the mono channel mean)."""
+    def pan(L, R):
+        rl = float(np.sqrt(np.mean(np.asarray(L, dtype=np.float64) ** 2)))
+        rr = float(np.sqrt(np.mean(np.asarray(R, dtype=np.float64) ** 2)))
+        return float(20 * np.log10(max(rl, 1e-9) / max(rr, 1e-9)))
+    return {"bf": pan(bfL, bfR), "irr": pan(irrL, irrR)}
+
+
+def _est_fx_rate(bf_x, irr_x) -> dict:
+    """Chorus/flanger rate (Hz) via the AM envelope spectrum (L7/L9), with
+    the AM depth at that rate riding along as an extra measure."""
+    import _measure as M
+
+    def m(x):
+        x = np.asarray(x, dtype=np.float64)
+        rate = M.am_rate_hz(x, sr=M.SR)
+        return rate, _lockin_db(_env_db_frames(x), rate)
+    rb, db_ = m(bf_x)
+    ri, di = m(irr_x)
+    return {"bf": rb, "irr": ri, "bf_depth": db_, "irr_depth": di}
+
+
+def _est_reverb_tail(bf_x, irr_x) -> dict:
+    """Reverb tail level (dB rel. the held tone, the A3 metric) + the tail
+    decay slope (dB/s, the NEW L8 measure; ReverbTime is fixed mid in the
+    program, so the slope comparison judges the decay mapping)."""
+    def both(x):
+        env = _env_db_frames(x)
+        if len(env) < 250:
+            return float("nan"), float("nan")
+        i_off = _plateau_noteoff_idx(env, REL_NOTEOFF_S)
+        held = float(np.median(env[max(0, i_off - 60):max(1, i_off - 5)]))
+        tail_i = i_off + 100                          # 1.0 s after note-off
+        tail = env[tail_i:]
+        if len(tail) < 50:
+            return float("nan"), float("nan")
+        lvl = float(np.mean(tail)) - held
+        t = np.arange(len(tail)) * 0.01
+        k = np.polyfit(t, tail, 1)[0] if len(tail) > 10 else float("nan")
+        return lvl, float(k)
+    (lb, sb), (li, si) = both(bf_x), both(irr_x)
+    return {"bf": lb, "irr": li, "bf_slope": sb, "irr_slope": si}
+
+
+def _est_echo_decay(bf_x, irr_x) -> dict:
+    """Delay feedback: dB decay per echo repeat (L10).
+
+    Session-4 smoke-test findings that shaped this estimator:
+    - M.echo_spacing_s on a sustained tone returns the FUNDAMENTAL's period
+      (14 x 3.82 ms = 53.5 ms at C4) - the signal-domain autocorrelation of
+      a comb-filtered sustained tone peaks at the tone period, not the delay
+      time. That is the true explanation for T9's 'constant 0.054 s' (the
+      journal's wrong-slot suspicion was wrong).
+    - The dB-domain delay tail IS a linear decay (repeat k = g^k), so after
+      detrending a staircase tail shows NO periodicity in the envelope ac;
+      edge-spike ac proved fragile against frame ripple and truncation
+      spikes. Instead: grid-search the repeat period and pick the one whose
+      per-window maxima have the most uniform successive deltas (lowest
+      variance) - that spacing is the repeat time, the median delta is the
+      feedback."""
+    def d(x):
+        env = _env_db_frames(x)
+        if len(env) < 250:
+            return float("nan")
+        i_off = _plateau_noteoff_idx(env, REL_NOTEOFF_S)
+        tail = env[i_off + 10:]                    # from 100 ms after note-off
+        audible = np.where(tail > -90)[0]          # cut the silent stretch
+        if len(audible) < 30:
+            return float("nan")
+        tail = tail[:int(audible[-1]) + 1]
+        tail = np.convolve(tail, np.ones(5) / 5, "same")   # kill frame ripple
+        # Step edges: a 50 ms difference spans the smoothed edge and locates
+        # the repeat boundaries; event = local minimum below a small
+        # threshold (the smoothed frame ripple stays ~+-0.1 dB). The per-
+        # repeat decay is the drop between the plateau levels BEFORE each
+        # edge - that works for staircases (held-note repeats, contiguous)
+        # and for discrete bursts (where the edge itself drops to silence).
+        dd = tail[5:] - tail[:-5]
+        ev = [i for i in range(1, len(dd) - 1)
+              if dd[i] < -0.2 and dd[i] <= dd[i - 1] and dd[i] < dd[i + 1]]
+        if len(ev) < 3:
+            return float("nan")
+        spacings = [b - a for a, b in zip(ev, ev[1:])]
+        if float(np.median(spacings)) < 5:        # ripple double-trigger guard
+            return float("nan")
+        levels = [float(np.max(tail[max(0, i - 7):i + 1])) for i in ev]
+        dec = float(np.median([a - b for a, b in zip(levels, levels[1:])]))
+        return dec if dec >= 0.2 else float("nan")
+    return {"bf": d(bf_x), "irr": d(irr_x)}
+
+
+def _register_session4() -> None:
+    from bloridium import qpat_map as qm
+
+    def _mrow(slot, src, dst, amount):
+        return {f"MatrixSrc{slot}": qm.MATRIX_SRC[src],
+                f"MatrixDst{slot}": qm.MATRIX_DST[dst],
+                f"MatrixAmount{slot}": float(amount),
+                f"MatrixOnOff{slot}": 1.0}
+
+    def _verify_row(slot, src, dst, amount):
+        return [(f"MatrixSrc{slot}", qm.MATRIX_SRC[src]),
+                (f"MatrixDst{slot}", qm.MATRIX_DST[dst]),
+                (f"MatrixAmount{slot}", float(amount)),
+                (f"MatrixOnOff{slot}", 1.0)]
+
+    # M1: Blofeld Mod1 = MAXIMUM -> O1 Pitch (the constant/pitch-mod scale).
+    # The shipped mapping is amt_bipolar (divisor 254) - MATRIX_PITCH_CAL says
+    # the IR curve is asymmetric (bottom flattens at -13.8 semi, top +24).
+    SETUPS["M1"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({261: 30, 262: 1, 263: int(v)}),
+        irr_apply=lambda v: _mrow(1, "Constant", "Osc1 Pitch", v),
+        verify=lambda v: _verify_row(1, "Constant", "Osc1 Pitch", v),
+        convert=qm.amt_bipolar,
+        estimator=_est_static_semi,
+        capture_cfg={"dur": 2.0, "f0_expected": 0},   # shifts leave the f0 gate
+        keep_raw=True)
+
+    # M2: Blofeld Mod1 = LFO 1 -> Pitch (the A8 matrix variant; A8 proved
+    # direct == matrix). Converted row lands at slot 1 (before the init
+    # Velocity->Volume row) - offline-verified.
+    SETUPS["M2"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({261: 1, 262: 0, 263: int(v)}),
+        irr_apply=lambda v: _mrow(1, "LFO 1", "Pitch", v),
+        verify=lambda v: _verify_row(1, "LFO 1", "Pitch", v),
+        convert=qm.amt_bipolar,
+        estimator=_est_vib_depth,
+        capture_cfg={"dur": 6.0, "pre": 0.25, "f0_expected": 0},  # deep vibrato smears f0
+        keep_raw=True)
+
+    # M3: Blofeld Mod1 = LFO 1 -> F1 Cutoff + the A9 reference vibrato row 2
+    # (its pitch trajectory gives the exact LFO rate per side for the lock-in).
+    SETUPS["M3"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({8: 2, 78: 64, 261: 1, 262: 20, 263: int(v),
+                                         264: 1, 265: 0, 266: 74}),
+        irr_apply=lambda v: _mrow(1, "LFO 1", "Filter1 Cutoff", v),
+        verify=lambda v: _verify_row(1, "LFO 1", "Filter1 Cutoff", v),
+        convert=qm.amt_bipolar,
+        estimator=_est_cutoff_lock_db,
+        capture_cfg={"dur": 8.0, "pre": 0.25},
+        keep_raw=True)
+
+    # M4: F1 env amount with sustain 127 (the A10-comparable main sweep; the
+    # sustain-0.5 sub-condition is deferred - the runner has no sub-conditions).
+    SETUPS["M4"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({8: 2, 78: 64, 87: int(v),
+                                         199: 0, 201: 64, 202: 127, 205: 127}),
+        irr_apply=lambda v: {"Filter1EnvAmount": float(v)},
+        verify=lambda v: [("Filter1EnvAmount", float(v))],
+        convert=qm.norm,
+        estimator=_est_env_sustain,
+        capture_cfg={"dur": 4.0, "pre": 0.05},
+        keep_raw=True)
+
+    # M5: Osc2 Pulse, PWM source LFO 1 (the A1 protocol incl. LFO speed 20).
+    # The converted PWM row is hard-wired -> slot 21 (offline-verified); the
+    # osc2 pulse context is carried by irr_apply so the irr axis is audible.
+    SETUPS["M5"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({8: 0, 24: 1, 25: 64, 26: 1, 27: int(v),
+                                         63: 127, 161: 20}),
+        irr_apply=lambda v: {"Osc2Type": qm.OSC_TYPE["Waveform"],
+                             "Osc2WaveformShape": qm.WF_SHAPE["Square"],
+                             "Osc2Vol": 1.0,
+                             "Osc2WaveformPW": qm.norm(64) * 0.5,
+                             **_mrow(21, "LFO 1", "WF2 Warp", v)},
+        verify=lambda v: _verify_row(21, "LFO 1", "WF2 Warp", v),
+        convert=qm.amt_bipolar,
+        estimator=_est_timbre_mod,
+        capture_cfg={"dur": 3.0},
+        keep_raw=True)
+
+    # M6: static PW on a pulse osc (shipped: WaveformPW = norm(raw)*0.5 -
+    # Blofeld raw 127 already means 50 % duty).
+    SETUPS["M6"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({8: 1, 9: int(v), 61: 127}),
+        irr_apply=lambda v: {"Osc1WaveformPW": float(v)},
+        verify=lambda v: [("Osc1WaveformPW", float(v))],
+        convert=lambda raw: qm.norm(raw) * 0.5,
+        estimator=_est_pulse_ratio,
+        capture_cfg={"dur": 2.0},
+        keep_raw=True)
+
+    # M7: Amp Mod LFO1 -> Volume (tremolo). The converted row lands at slot 2
+    # (after the init Velocity->Volume row) - offline-verified.
+    SETUPS["M7"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({123: 1, 124: int(v)}),
+        irr_apply=lambda v: _mrow(2, "LFO 1", "Volume", v),
+        verify=lambda v: _verify_row(2, "LFO 1", "Volume", v),
+        convert=qm.amt_bipolar,
+        estimator=_est_am_depth_db,
+        capture_cfg={"dur": 5.0},
+        keep_raw=True)
+
+    # M8: Filter1 Pan, source MAXIMUM (static pan). Converted row -> slot 21
+    # (offline-verified). Stereo row: the estimator gets the L/R pairs.
+    SETUPS["M8"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({94: 30, 95: int(v)}),
+        irr_apply=lambda v: _mrow(21, "Constant", "Filter1 Pan", v),
+        verify=lambda v: _verify_row(21, "Constant", "Filter1 Pan", v),
+        convert=qm.bipolar_amount_full,
+        estimator=_est_pan_db,
+        capture_cfg={"dur": 2.0},
+        stereo=True,
+        keep_raw=True)
+
+    # FX rows carry their own FX state (fx='none': the runner must not
+    # dry-override them; the converter writes the FX params from the program).
+    SETUPS["L7"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({128: 1, 129: 64, 130: int(v), 131: 64}),
+        irr_apply=lambda v: {"FX1Type": 3.0, "FX2Type": 0.0,
+                             "ChorusSpeed": float(v),
+                             "ChorusDryWet": qm.norm(64),
+                             "ChorusDepth": qm.norm(64)},
+        verify=lambda v: [("FX1Type", 3.0), ("ChorusSpeed", float(v))],
+        convert=qm.norm,
+        estimator=_est_fx_rate,
+        capture_cfg={"dur": 6.0, "pre": 0.25, "f0_expected": 0},  # wobble vs f0 gate
+        fx="none", keep_raw=True)
+
+    SETUPS["L8"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({144: 8, 145: int(v), 147: 64, 148: 64}),
+        irr_apply=lambda v: {"FX1Type": 0.0, "FX2Type": 6.0,
+                             "ReverbGain": float(v),
+                             "ReverbTime": qm.norm(64),
+                             "ReverbColor": qm.norm(64)},
+        verify=lambda v: [("FX2Type", 6.0), ("ReverbGain", float(v)),
+                         ("ReverbTime", qm.norm(64))],
+        convert=qm.norm,
+        estimator=_est_reverb_tail,
+        capture_cfg={"dur": 5.5},
+        capture_fn=_capture_release,
+        fx="none", keep_raw=True)
+
+    SETUPS["L9"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({128: 2, 129: 64, 130: int(v), 131: 64}),
+        irr_apply=lambda v: {"FX1Type": 4.0, "FX2Type": 0.0,
+                             "FlangerSpeed": float(v),
+                             "FlangerDryWet": qm.norm(64),
+                             "FlangerDepth": qm.norm(64)},
+        verify=lambda v: [("FX1Type", 4.0), ("FlangerSpeed", float(v))],
+        convert=qm.norm,
+        estimator=_est_fx_rate,
+        capture_cfg={"dur": 6.0, "pre": 0.25, "f0_expected": 0},
+        fx="none", keep_raw=True)
+
+    SETUPS["L10"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({144: 6, 145: 100, 149: 64, 150: int(v)}),
+        irr_apply=lambda v: {"FX1Type": 0.0, "FX2Type": 5.0,
+                             "DelayDryWet": qm.norm(100),
+                             "DelayFeed": float(v)},
+        verify=lambda v: [("FX2Type", 5.0), ("DelayFeed", float(v)),
+                         ("DelayDryWet", qm.norm(100))],
+        convert=qm.norm,
+        estimator=_est_echo_decay,
+        capture_cfg={"dur": 4.0},
+        capture_fn=_capture_release,
+        fx="none", keep_raw=True)
+
+    # --- seeds (curated research-doc values, provenance-tagged) ---
+    # M1: the doc is IR-side device-scale data -> irr-axis anchors; 1.0 stays
+    # fresh so the plan's high-amount endpoint is measured, not imported.
+    SEEDS.setdefault("M1", [])
+    SEEDS["M1"] += [
+        {"row": "M1", "axis": "irr", "value": float(amt), "take": 1,
+         "measures": {"irr": float(semi)},
+         "provenance": "doc:MATRIX_PITCH_CAL-2026-11-21 (IR device scale)"}
+        for amt, semi in qm.MATRIX_PITCH_CAL if amt != 1.0
+    ]
+    # M2: A8 direct table (matrix identical, readback-verified); raw 127
+    # excluded - the doc says both trackers saturate there.
+    SEEDS.setdefault("M2", [])
+    _a8 = [(64, 0.333, 0.333), (66, 0.341, 0.336), (70, 0.365, 0.370),
+           (74, 0.400, 0.441), (80, 0.501, 0.555), (88, 2.961, 1.532),
+           (96, 15.754, 3.936), (112, 43.020, 8.335)]
+    SEEDS["M2"] += [
+        {"row": "M2", "axis": "bf", "value": float(raw), "take": 1,
+         "measures": {"bf": float(b), "irr": float(i)},
+         "provenance": "doc:LFO-PITCH-CALIB-2026-11-26 (A8 direct; matrix identical)"}
+        for raw, b, i in _a8
+    ]
+    # M3: A9 direct table <= 103 (the confirmed region; > 103 measured fresh
+    # under the survey's verified applies).
+    SEEDS.setdefault("M3", [])
+    _a9 = [(64, 0.03, 0.49), (74, 0.06, 0.38), (80, 0.02, 0.04),
+           (88, 0.07, 0.28), (96, 0.43, 0.29), (103, 1.48, 0.32)]
+    SEEDS["M3"] += [
+        {"row": "M3", "axis": "bf", "value": float(raw), "take": 1,
+         "measures": {"bf": float(b), "irr": float(i)},
+         "provenance": "doc:LFO-CUTOFF-CALIB-2026-11-26 (A9 direct, lock-in dB)"}
+        for raw, b, i in _a9
+    ]
+    # L8: the A3 reverb mix table (tail dB rel. held tone).
+    SEEDS.setdefault("L8", [])
+    _a3 = [(0, -58.5, -58.9), (32, -27.9, -34.0), (64, -19.5, -23.4),
+           (127, -14.9, -15.7)]
+    SEEDS["L8"] += [
+        {"row": "L8", "axis": "bf", "value": float(mix), "take": 1,
+         "measures": {"bf": float(b), "irr": float(i)},
+         "provenance": "doc:todo_measure_reverb-2026-11-21 (A3 tail level, mix table)"}
+        for mix, b, i in _a3
+    ]
+    # M4/M5/M8: no seeds - see the admission rulings at the top of the section.
+
+
 # ---- session runner (Task 4) ----------------------------------------------
 
 NOTE_HZ = 261.63          # C4, note 60
@@ -1175,12 +1636,17 @@ class RowSetup:
     bf_sdata: Callable[[int], bytes]              # raw -> SDATA (init A066 + overrides)
     irr_apply: Callable[[float], dict[str, float]]  # norm -> set-param dict (both axes)
     verify: Callable[[float], list[tuple[str, float]]]  # readback targets at one norm
-    estimator: Callable[[np.ndarray, np.ndarray], dict[str, float]]
+    estimator: Callable[..., dict[str, float]]
     convert: Callable[[int], float] | None = None   # shipped converter raw -> norm
     capture_cfg: dict = None                        # note(s)/vel/dur/pre/f0_expected/f0_of
     fx: str = "dry"                                 # dry | fx1 | fx2 | none policy
     capture_fn: Callable | None = None              # custom capture (release/glide):
                                                     # (bl, note_port, cfg) -> {note: data}
+    stereo: bool = False                            # estimator takes (bfL, bfR, irrL, irrR)
+    keep_raw: bool = False                           # save the consumed audio as .npz
+                                                    # (session-2 lesson: without saved
+                                                    # raw audio, estimator debugging
+                                                    # means re-measuring)
 
     def __post_init__(self):
         if self.capture_cfg is None:
@@ -1429,13 +1895,29 @@ def _record_condition(c: dict, row, setup: RowSetup,
                        captures: dict[int, np.ndarray], sr,
                        quiet: bool = False) -> dict:
     """Estimate one condition from per-note captures (single note = key 60
-    default; multi-note rows like F6 pass one capture per note)."""
+    default; multi-note rows like F6 pass one capture per note).
+
+    Stereo rows (setup.stereo, M8) hand the estimator the L/R pairs instead
+    of the mono fold - a pan is invisible in the channel mean. keep_raw rows
+    save the consumed arrays to recordings/param_survey/raw/ so estimator
+    debugging never means re-measuring (the session-2 lesson).
+    """
+    from bloridium import audio
+
     measures: dict[str, float] = {}
     for note, d in sorted(captures.items()):
         suffix = "" if len(captures) == 1 else f"_{int(note)}"
+        ch = audio.CHANNELS
         bf_x = _mono(d, "blofeld")
         irr_x = _mono(d, "iridium")
-        m = setup.estimator(bf_x, irr_x)
+        if setup.stereo:
+            bfL, bfR = d[ch["blofeld"][0], :], d[ch["blofeld"][1], :]
+            irrL, irrR = d[ch["iridium"][0], :], d[ch["iridium"][1], :]
+            m = setup.estimator(bfL, bfR, irrL, irrR)
+            arrays = {"bfL": bfL, "bfR": bfR, "irrL": irrL, "irrR": irrR}
+        else:
+            m = setup.estimator(bf_x, irr_x)
+            arrays = {"bf": bf_x, "irr": irr_x}
         for k, v in m.items():
             measures[f"{k}{suffix}"] = float(v)
         if setup.capture_cfg.get("f0_expected", -1) != 0:   # 0 disables f0 sanity
@@ -1443,6 +1925,14 @@ def _record_condition(c: dict, row, setup: RowSetup,
             measures[f"f0_irr{suffix}"] = _fft_peak_hz(irr_x, sr)
         measures[f"rms_db_bf{suffix}"] = _rms_db(bf_x)
         measures[f"irr_db{suffix}"] = _rms_db(irr_x)
+        if setup.keep_raw:
+            raw_dir = LOG_DIR / "raw"
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            tag = (f"{c['row']}_{c['axis']}_{c['value']:g}_{c['take']}"
+                   f"{('_' + str(int(note))) if suffix else ''}")
+            np.savez(raw_dir / f"{tag}.npz",
+                     **{k: np.asarray(a, dtype=np.float32)
+                        for k, a in arrays.items()})
     rec = {"row": c["row"], "axis": c["axis"], "value": float(c["value"]),
            "take": int(c["take"]), "spot": bool(c.get("spot", False)),
            "quiet": quiet, "verified": True, "measures": measures}
@@ -1765,10 +2255,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 # session-1 row setups register at import (tests exercise the builders;
-# sessions 2-4 will register theirs the same way)
+# sessions 2-4 register theirs the same way)
 _register_session1()
 _register_session2()
 _register_session3()
+_register_session4()
 
 
 if __name__ == "__main__":
