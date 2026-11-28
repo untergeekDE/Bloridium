@@ -112,11 +112,17 @@ ROWS: dict[str, Row] = {
               (16, 40, 64, 80, 96, 112), 64,
               notes="TAINTED: 2026-11-21 data predates 0.6.6 (LfoNDecay=0 killed the LFO) - focused fresh sweep, verify LfoNDecay=1.0"),
     "T8": Row("T8", "Clocked LFO -> LfoNSync/SyncRatio", 2, "rate",
-              (0, 16, 32, 48, 64, 80, 96, 112), 64,
-              notes="clock indices; measured against documented 120 BPM default"),
+              (96, 102, 106, 110, 114, 118, 122, 126), 96,
+              irr_sweep=(16.0, 18.0, 20.0, 22.0, 24.0),
+              notes="clock indices (raw//2 -> BLO_LFO_BARS); slow indices (raw < 90: "
+                    "periods > minutes) are unmeasurable in a take - fast region only; "
+                    "SyncRatio irr axis = enum index (16=4 beats .. 24=1/16); "
+                    "measured against documented 120 BPM"),
     "T9": Row("T9", "FX Delay time (Effect 2 p4/p11)", 2, "time",
               (32, 64, 96, 112, 127), 64, quiet=True,
-              notes="echo spacing via tail autocorrelation; converter writes NO delay time - the gap is the finding; fx=fx2 Delay"),
+              notes="echo spacing via tail autocorrelation; converter writes NO delay "
+                    "time - the gap is the finding; fx state carried by irr_apply "
+                    "(FX2Type Delay=5.0), fx policy 'none'"),
     # --- Session 3 - levels & velocity ----------------------------------
     "L1": Row("L1", "Mixer Osc Level 1-3 -> OscNVol", 3, "level",
               (0, 32, 64, 96, 127), 64,
@@ -493,6 +499,341 @@ def _est_width(bf_x, irr_x) -> dict:
             "irr": float(spectral_width(irr_x))}
 
 
+# ---- Session 2 setups: T rows (times) --------------------------------------
+#
+# Estimator method note: the fresh T1/T2 sweeps must stay comparable with the
+# shipped ENVELOPE_TIME_ANCHORS, so they reuse the calib_envelope3 threshold
+# method (attack = pk-20 dB -> peak, decay = peak -> pk-20 dB; 10 ms frames) -
+# NOT 10-90 %. Release is measured from the KNOWN note-off instant.
+
+REL_NOTEON_S = 0.35       # note-on offset inside a release capture
+REL_HOLD_S = 0.8           # hold before note-off
+REL_NOTEOFF_S = REL_NOTEON_S + REL_HOLD_S
+GLIDE_T1_S = 0.95          # C5 onset inside a glide capture (C3 starts at 0.35 s)
+
+
+def _stage_time(x, stage: str, drop: float = 20.0):
+    """calib_envelope3.stage_time pattern (10 ms RMS frames)."""
+    sr = _sr()
+    n = max(1, int(0.01 * sr))
+    m = len(x) // n
+    if m < 4:
+        return float("nan")
+    env = 20 * np.log10(np.sqrt(np.mean(
+        np.asarray(x, dtype=np.float64)[:m * n].reshape(m, n) ** 2, axis=1)) + 1e-12)
+    pk_i = int(np.argmax(env))
+    pk = float(env[pk_i])
+    if pk < -70:
+        return float("nan")
+    if stage == "attack":
+        hit = np.where(env[:pk_i + 1] > pk - drop)[0]
+        return 0.0 if not len(hit) else (pk_i - int(hit[0])) * 0.01
+    if stage == "decay":
+        after = np.where(env[pk_i:] < pk - drop)[0]
+        return float(after[0] * 0.01) if len(after) else float("nan")
+    a = min(pk_i + 40, len(env) - 1)
+    sus = float(np.median(env[a:min(a + 60, len(env))]))
+    d = np.where(env[a:] < sus - 2)[0]
+    if not len(d):
+        return float("nan")
+    r0 = a + int(d[0])
+    below = np.where(env[r0:] < sus - drop)[0]
+    return float(below[0] * 0.01) if len(below) else float("nan")
+
+
+def _capture_release(bl, port, cfg):
+    """Capture with the note-off INSIDE the window (threaded scheduler,
+    profile_todo_measure.record_release pattern). The note-off instant is a
+    known constant (REL_NOTEOFF_S) - no detection."""
+    import threading
+    import time
+    from bloridium import audio
+    note = int(cfg.get("note", 60))
+    vel = int(cfg.get("vel", 100))
+    dur = float(cfg.get("dur", 4.0))
+
+    def sched():
+        time.sleep(REL_NOTEON_S - 0.05)
+        bl.note_on(note=note, velocity=vel)
+        port.note_on(note=note, velocity=vel)
+        time.sleep(REL_HOLD_S)
+        bl.note_off(note=note)
+        port.note_off(note=note)
+
+    th = threading.Thread(target=sched, daemon=True)
+    th.start()
+    try:
+        d = audio.record(duration=dur, channels=None)
+    finally:
+        th.join()
+    return {note: d}
+
+
+def _capture_glide(bl, port, cfg):
+    """Two-note glide capture: C3 at 0.35 s, C5 at GLIDE_T1_S (legato/mono)."""
+    import threading
+    import time
+    from bloridium import audio
+    vel = int(cfg.get("vel", 100))
+    dur = float(cfg.get("dur", 3.0))
+
+    def sched():
+        time.sleep(REL_NOTEON_S - 0.05)
+        bl.note_on(note=48, velocity=vel)
+        port.note_on(note=48, velocity=vel)
+        time.sleep(GLIDE_T1_S - REL_NOTEON_S)
+        bl.note_on(note=72, velocity=vel)
+        port.note_on(note=72, velocity=vel)
+        time.sleep(max(0.1, dur - GLIDE_T1_S - 0.15))
+        bl.note_off(note=48)
+        bl.note_off(note=72)
+        port.note_off(note=48)
+        port.note_off(note=72)
+
+    th = threading.Thread(target=sched, daemon=True)
+    th.start()
+    try:
+        d = audio.record(duration=dur, channels=None)
+    finally:
+        th.join()
+    return {48: d}
+
+
+def _est_glide(bf_x, irr_x) -> dict:
+    """10-90 % glide time of the C3->C5 pitch transition (yin tracking)."""
+    from profile_glide_sweep import FRAME, HOP, SR as GSR, yin_track
+
+    def glide_time(x):
+        f0, clar = yin_track(np.asarray(x, dtype=np.float64))
+        t = (np.arange(len(f0)) * HOP + FRAME / 2) / GSR
+        cents = 1200 * np.log2(np.maximum(f0, 1e-9) / 130.81)
+        m = (t >= GLIDE_T1_S) & (clar > 0.5) & np.isfinite(cents)
+        if int(m.sum()) < 4:
+            return float("nan")
+        c, tt = cents[m], t[m]
+        c0 = float(np.median(c[:3]))
+        c1 = float(np.median(c[-3:]))
+        span = c1 - c0
+        if abs(span) < 100:                    # no audible glide
+            return 0.0
+        lo, hi = c0 + 0.1 * span, c0 + 0.9 * span
+        t_lo = tt[int(np.argmax(c >= lo))]
+        t_hi = tt[int(np.argmax(c >= hi))]
+        return float(t_hi - t_lo)
+
+    return {"bf": glide_time(bf_x), "irr": glide_time(irr_x)}
+
+
+def _est_fade(bf_x, irr_x) -> dict:
+    """Fade half-time via modulation depth over time: per-window RMS envelope
+    modulation (max-min of the 10 ms RMS envelope inside a 0.6 s window)."""
+    def halftime(x):
+        x = np.asarray(x, dtype=np.float64)
+        sr = _sr()
+        fr = int(0.01 * sr)
+        n = len(x) // fr
+        env = np.sqrt(np.mean(x[:n * fr].reshape(n, fr) ** 2, axis=1))
+        win_f = 60                                        # 0.6 s in frames
+        hop_f = 10
+        depths, times = [], []
+        for i in range(0, n - win_f, hop_f):
+            seg = env[i:i + win_f]
+            depths.append(float(np.max(seg) - np.min(seg)))
+            times.append((i + win_f / 2) * 0.01)
+        depths = np.asarray(depths)
+        if len(depths) < 5:
+            return float("nan")
+        final = float(np.median(depths[-10:]))
+        if final <= 0:
+            return float("nan")
+        crossed = np.where(depths >= 0.5 * final)[0]
+        return float(times[int(crossed[0])]) if len(crossed) else float("nan")
+
+    return {"bf": halftime(bf_x), "irr": halftime(irr_x)}
+
+
+def _centroid_traj(x) -> np.ndarray:
+    """Spectral centroid per 10 ms frame (Hz) - filter-env trajectory."""
+    x = np.asarray(x, dtype=np.float64)
+    sr = _sr()
+    fr = int(0.01 * sr)
+    n = len(x) // fr
+    traj = np.empty(n)
+    w = np.hanning(fr)
+    f = np.fft.rfftfreq(fr, 1 / sr)
+    for i in range(n):
+        X = np.abs(np.fft.rfft(x[i * fr:(i + 1) * fr] * w))
+        traj[i] = (f * X).sum() / max(X.sum(), 1e-12)
+    return traj
+
+
+def _est_filter_env(bf_x, irr_x) -> dict:
+    """Filter-env stage times from the centroid trajectory (one capture):
+    attack 10-90 %, decay = peak -> sustain plateau (90 %), release = note-off
+    -> final plateau (90 %). Primary measure = attack (bf/irr), extras
+    bf_dec/bf_rel/... for the journal."""
+    def stages(x):
+        traj = 20 * np.log10(_centroid_traj(x) + 1e-3)      # log-Hz trajectory
+        t_off = int(REL_NOTEOFF_S / 0.01)
+        if len(traj) <= t_off + 30:
+            return float("nan"), float("nan"), float("nan")
+        start = float(np.median(traj[:30]))
+        pk = int(np.argmax(traj))
+        pkv = float(traj[pk])
+        sus = float(np.median(traj[t_off - 30:t_off]))
+        final = float(np.median(traj[-30:]))
+
+        def cross(i0, i1, target):
+            seg = traj[i0:i1]
+            idx = np.where((seg - target) * (seg[0] - target) <= 0)[0]
+            return (int(idx[0]) + i0) * 0.01 if len(idx) else float("nan")
+
+        atk = cross(0, pk, start + 0.1 * (pkv - start))      # 10 % rise
+        atk_end = cross(0, pk, start + 0.9 * (pkv - start))
+        atk = max(0.0, (atk_end - atk)) if np.isfinite(atk_end) and np.isfinite(atk) else float("nan")
+        dec = cross(pk, t_off, sus + 0.1 * (pkv - sus))     # 90 % of the way down
+        dec = (dec - pk * 0.01) if np.isfinite(dec) else float("nan")
+        rel = cross(t_off, len(traj), sus + 0.1 * (final - sus)) if final < sus else float("nan")
+        return atk, max(0.0, dec) if np.isfinite(dec) else float("nan"), rel
+
+    ab, db, rb = stages(bf_x)
+    ai, di, ri = stages(irr_x)
+    return {"bf": ab, "irr": ai, "bf_dec": db, "irr_dec": di,
+            "bf_rel": rb, "irr_rel": ri}
+
+
+def _register_session2() -> None:
+    from bloridium import qpat_map as qm
+
+    SETUPS["T1"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({211: int(v), 213: 32, 214: 0, 217: 32}),
+        irr_apply=lambda v: {"AmpEnvAttack": float(v)},
+        verify=lambda v: [("AmpEnvAttack", float(v))],
+        convert=qm.norm,
+        estimator=lambda b, i: {"bf": _stage_time(b, "attack"),
+                                "irr": _stage_time(i, "attack")},
+        capture_cfg={"dur": 3.5})
+
+    SETUPS["T2"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({211: 0, 213: int(v), 214: 0, 217: 32}),
+        irr_apply=lambda v: {"AmpEnvDecay": float(v)},
+        verify=lambda v: [("AmpEnvDecay", float(v))],
+        convert=qm.norm,
+        estimator=lambda b, i: {"bf": _stage_time(b, "decay"),
+                                "irr": _stage_time(i, "decay")},
+        capture_cfg={"dur": 4.0})
+
+    SETUPS["T3"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({211: 0, 213: 48, 214: 127, 217: int(v)}),
+        irr_apply=lambda v: {"AmpEnvRelease": float(v)},
+        verify=lambda v: [("AmpEnvRelease", float(v))],
+        convert=qm.norm,
+        estimator=lambda b, i: {"bf": _release_s(b), "irr": _release_s(i)},
+        capture_cfg={"dur": 4.5},
+        capture_fn=_capture_release)
+
+    SETUPS["T4"] = RowSetup(
+        # amp env holds (sustain 127, slow release) so the FILTER env trajectory
+        # stays audible; F1 env amount +36 gives a strong cutoff swing
+        bf_sdata=lambda v: _f_isolation({199: int(v), 201: int(v), 205: int(v),
+                                         202: 32, 78: 96, 87: 100,
+                                         211: 0, 213: 64, 214: 127, 217: 127}),
+        # the filter env is a sub-quantity: verify attack only (primary)
+        irr_apply=lambda v: {"Filter1EnvAttack": float(v), "Filter1EnvDecay": float(v),
+                             "Filter1EnvRelease": float(v)},
+        verify=lambda v: [("Filter1EnvAttack", float(v)), ("Filter1EnvDecay", float(v)),
+                          ("Filter1EnvRelease", float(v))],
+        convert=qm.norm,
+        estimator=_est_filter_env,
+        capture_cfg={"dur": 5.0},
+        capture_fn=_capture_release)
+
+    SETUPS["T5"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({8: 2, 58: 1, 53: 1, 56: 0, 57: int(v)}),
+        irr_apply=lambda v: {"GlideRate": float(v)},
+        verify=lambda v: [("GlideRate", float(v))],
+        convert=qm.glide_rate_norm,
+        estimator=_est_glide,
+        capture_cfg={"dur": 3.0, "f0_expected": 0},
+        capture_fn=_capture_glide)
+
+    SETUPS["T6"] = RowSetup(
+        # LFO1 -> Pitch visible (amount 80, neutral fade - the 0.6.6 lesson)
+        bf_sdata=lambda v: _f_isolation({161: int(v), 50: 1, 51: 80, 167: 64}),
+        irr_apply=lambda v: {"Lfo1Speed": float(v), "Lfo1Decay": 1.0},
+        verify=lambda v: [("Lfo1Speed", float(v)), ("Lfo1Decay", 1.0)],
+        convert=qm.norm,
+        estimator=lambda b, i: {"bf": _lfo_rate(b), "irr": _lfo_rate(i)},
+        capture_cfg={"dur": 5.0})
+
+    SETUPS["T7"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({161: 40, 167: int(v), 50: 1, 51: 80}),
+        # shipped 0.6.6+: LfoNDecay=1.0 always; fade-in -> Attack=(raw-64)/63,
+        # fade-out unmapped (convert -> 0) - the finding is measured honestly
+        irr_apply=lambda v: {"Lfo1Attack": float(v), "Lfo1Decay": 1.0},
+        verify=lambda v: [("Lfo1Attack", float(v)), ("Lfo1Decay", 1.0)],
+        convert=lambda raw: max(0.0, (int(raw) - 64) / 63.0),
+        estimator=_est_fade,
+        capture_cfg={"dur": 6.0})
+
+    SETUPS["T8"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({161: int(v), 163: 1, 50: 1, 51: 80, 167: 64}),
+        irr_apply=lambda v: {"Lfo1Sync": 1.0, "Lfo1SyncRatio": float(v), "Lfo1Decay": 1.0},
+        verify=lambda v: [("Lfo1Sync", 1.0), ("Lfo1SyncRatio", float(v)),
+                         ("Lfo1Decay", 1.0)],
+        convert=lambda raw: float(qm.iridium_sync_ratio_index(
+            qm.blofeld_lfo_clock_beats(int(raw)))),
+        estimator=lambda b, i: {"bf": _lfo_rate(b), "irr": _lfo_rate(i)},
+        capture_cfg={"dur": 7.0})
+
+    SETUPS["T9"] = RowSetup(
+        # BF: Effect 2 = Delay (Blofeld enum 6), mix ~100, free time p4 (sdata 149)
+        bf_sdata=lambda v: _f_isolation({144: 6, 145: 100, 149: int(v)}),
+        # IR: the converter writes NO delay time (the gap) - only type/mix/feed
+        irr_apply=lambda v: {"FX1Type": 0.0, "FX2Type": 5.0, "DelayDryWet": 0.8},
+        verify=lambda v: [("FX2Type", 5.0), ("DelayDryWet", 0.8)],
+        convert=None,                       # no shipped mapping - the finding
+        estimator=_est_echo,
+        capture_cfg={"dur": 3.5, "f0_expected": 0},
+        fx="none")
+
+    # --- seeds (curated research-doc values, spec reuse map) ---
+    SEEDS.setdefault("T5", [])
+    glide_seed = [(50.0, 0.155), (64.0, 0.592), (70.0, 1.013), (85.0, 2.117)]
+    for raw, t in glide_seed:
+        SEEDS["T5"].append({"row": "T5", "axis": "bf", "value": raw, "take": 1,
+                           "measures": {"bf": t, "irr": t},
+                           "provenance": "doc:GLIDE-2026-11-21 (equal-time anchors)"})
+    SEEDS.setdefault("T6", [])
+    a7 = [(20, 0.45, 0.11), (30, 1.11, 0.35), (40, 2.63, 1.09), (50, 5.48, 2.56),
+          (60, 10.43, 5.66), (70, 17.06, 10.32), (80, 30.65, 16.32)]
+    for raw, bf_hz, irr_hz in a7:
+        SEEDS["T6"].append({"row": "T6", "axis": "bf", "value": float(raw), "take": 1,
+                            "measures": {"bf": bf_hz, "irr": irr_hz},
+                            "provenance": "doc:LFO-2026-11-21-A7"})
+    # T1-T4, T7 (tainted), T8, T9: fresh, no seeds
+
+
+def _release_s(x) -> float:
+    import _measure as M
+    return M.release_time_s(np.asarray(x, dtype=np.float64), REL_NOTEOFF_S,
+                            sr=M.SR)
+
+
+def _lfo_rate(x) -> float:
+    import _measure as M
+    return M.am_rate_hz(np.asarray(x, dtype=np.float64), sr=M.SR)
+
+
+def _est_echo(bf_x, irr_x) -> dict:
+    import _measure as M
+
+    def sp(x):
+        s = M.echo_spacing_s(np.asarray(x, dtype=np.float64), sr=M.SR)
+        return s if s is not None else float("nan")
+
+    return {"bf": sp(bf_x), "irr": sp(irr_x)}
+
 def _register_session1() -> None:
     from bloridium import qpat_map as qm
 
@@ -614,8 +955,10 @@ class RowSetup:
     verify: Callable[[float], list[tuple[str, float]]]  # readback targets at one norm
     estimator: Callable[[np.ndarray, np.ndarray], dict[str, float]]
     convert: Callable[[int], float] | None = None   # shipped converter raw -> norm
-    capture_cfg: dict = None                        # note(s)/vel/dur/pre/f0_expected
-    fx: str = "dry"                                 # dry | fx1 | fx2 policy
+    capture_cfg: dict = None                        # note(s)/vel/dur/pre/f0_expected/f0_of
+    fx: str = "dry"                                 # dry | fx1 | fx2 | none policy
+    capture_fn: Callable | None = None              # custom capture (release/glide):
+                                                    # (bl, note_port, cfg) -> {note: data}
 
     def __post_init__(self):
         if self.capture_cfg is None:
@@ -1012,21 +1355,25 @@ def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
             unverified_streak = 0
             try:
                 from profile_todo_measure import apply_fx
-                apply_fx(irr, {"kind": "fx1" if setup.fx == "fx1"
-                               else "fx2" if setup.fx == "fx2" else "dry"})
+                if setup.fx != "none":             # 'none': the row carries its own FX state
+                    apply_fx(irr, {"kind": "fx1" if setup.fx == "fx1"
+                                   else "fx2" if setup.fx == "fx2" else "dry"})
             except Exception as exc:
                 print(f"  WARN {g['row']}: apply_fx: {exc}", flush=True)
             cfg = setup.capture_cfg
             notes = list(cfg.get("notes", [cfg.get("note", 60)]))
             for take in sorted(g["takes"]):
                 _apply_hygiene(bl, note_port, skip_ir_cc7=_skip_ir_cc7(row))
-                captures: dict[int, np.ndarray] = {}
-                for note in notes:
-                    captures[int(note)] = M.capture(
-                        bl, note_port, note=int(note),
-                        vel=int(cfg.get("vel", 100)),
-                        dur=float(cfg.get("dur", 2.0)),
-                        pre=float(cfg.get("pre", 0.35)))
+                if setup.capture_fn is not None:
+                    captures = setup.capture_fn(bl, note_port, cfg)
+                else:
+                    captures = {}
+                    for note in notes:
+                        captures[int(note)] = M.capture(
+                            bl, note_port, note=int(note),
+                            vel=int(cfg.get("vel", 100)),
+                            dur=float(cfg.get("dur", 2.0)),
+                            pre=float(cfg.get("pre", 0.35)))
                 cond = dict(g)
                 cond["take"] = take
                 rec = _record_condition(cond, row, setup, captures, M.SR)
@@ -1192,6 +1539,7 @@ def main(argv: list[str] | None = None) -> int:
 # session-1 row setups register at import (tests exercise the builders;
 # sessions 2-4 will register theirs the same way)
 _register_session1()
+_register_session2()
 
 
 if __name__ == "__main__":

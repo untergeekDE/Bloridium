@@ -251,3 +251,36 @@ def test_f2_f3_seeds_carry_provenance():
     assert len(SEEDS["F2"]) == 4
     assert all(r["provenance"].startswith("doc:") for r in SEEDS["F2"])
     assert len(SEEDS["F3"]) == 1 and SEEDS["F3"][0]["value"] == 64.0
+
+
+# ---- Task 7: session-2 T-row setup builders --------------------------------
+
+def test_t_builders_place_the_parameter_byte():
+    cases = [("T1", 211, 96), ("T2", 213, 64), ("T3", 217, 96),
+             ("T5", 57, 85), ("T6", 161, 40), ("T7", 167, 80),
+             ("T8", 161, 110)]
+    for rid, idx, val in cases:
+        assert SETUPS[rid].bf_sdata(val)[idx] == val, rid
+
+
+def test_t4_sets_all_three_filter_env_bytes():
+    s = SETUPS["T4"].bf_sdata(96)
+    assert s[199] == 96 and s[201] == 96 and s[205] == 96   # A/D/R same value
+    assert s[202] == 32            # low sustain -> decay + release visible
+    assert s[87] == 100            # F1 env amount +36 for a strong cutoff swing
+
+
+def test_t5_t6_seeds_and_converts():
+    assert len(SEEDS["T5"]) == 4 and len(SEEDS["T6"]) == 7
+    assert abs(SETUPS["T5"].convert(70) - 0.79) < 0.01      # shipped glide anchor
+    # T7: shipped 0.6.6+ semantics - fade-in maps to Attack, fade-out unmapped
+    assert SETUPS["T7"].convert(80) > 0.0 and SETUPS["T7"].convert(40) == 0.0
+    # T8: clock index -> SyncRatio enum index (shipped tables)
+    assert SETUPS["T8"].convert(114) == 23.0
+
+
+def test_t9_carries_its_own_fx_state():
+    apply = SETUPS["T9"].irr_apply(0.5)
+    assert apply["FX2Type"] == 5.0          # qpat Delay enum
+    assert ("FX2Type", 5.0) in SETUPS["T9"].verify(0.5)
+    assert SETUPS["T9"].fx == "none"        # runner must not dry/override it
