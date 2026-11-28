@@ -465,3 +465,27 @@ gegengeprüft, jeweils gleicher Patch, nur der eine Parameter umgeschaltet:
 - **Lehre:** „Zu viel LFO" kann auch „zu wenig von allem anderen" heißen.
   Erst modulierende Quellen im Spektrum trennen (Rate ∝ f0 = Schwebung,
   Rate konstant = LFO/FX), dann dosieren.
+
+### Filter-Env-Amount trägt das Sustain auf dem Iridium nicht (A10, 2026-11-27)
+
+- `Filter1EnvAmount` (pid 2102) verschiebt auf dem Iridium die **gehaltene
+  Cutoff-Position nicht** — flach über 0,5–1,0, sowohl im INIT-Aufbau als
+  auch auf A001 (Sustain 1.0 bestätigt zurückgelesen). Der Blofeld öffnet
+  dagegen dramatisch (Centroid 495 → 2594 Hz bei raw 64 → 96+).
+- **A001-Kernbefund:** BF sustainet mit komplett offenem Filter (2593 Hz),
+  der konvertierte IR hängt bei ~1040 Hz — der Filter bleibt halb
+  geschlossen. Das ist die eigentliche Ursache für den zu dunklen,
+  „wobbelnden“ Konvertierteindruck (zusammen mit der verlorenen Schwebung,
+  die der Spread-Fix 0.6.8 zurückbringt).
+- Der Panel-Knopf wirkt hörbar (Nutzer) — vermutlich auf die Attack-/Decay-
+  Transiente, nicht auf die Sustain-Position.
+- Unter 0,5 verhält sich der Parameter invertiert/chaotisch (0,3/0,0 →
+  heller statt dunkler) — unverstanden, erstmal außerhalb der Abbildung.
+- **A11 als Nachfolger des „bipolar vs. norm“-Streits:** Die Sustain-
+  Verschiebung muss in den statischen `Filter1CutOff` gefaltet werden
+  (`shift_semi(raw) × sustain`), EnvAmount bleibt für die Transiente.
+  Damit ist der 0.6.5-Ohrbefund neu eingeordnet: er betraf die Transiente,
+  die Sustain-Position wurde nie modelliert.
+- A9 (Cutoff-Mod): Mapping im Hauptbereich (≤ raw 103) bestätigt korrekt
+  (beide Geräte inert), tiefe Amounts (≥ 112, ~20 Sounds) unterschreiten
+  auf dem IR massiv → A9b offen.

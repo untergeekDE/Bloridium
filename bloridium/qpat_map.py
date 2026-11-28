@@ -532,6 +532,21 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             # kernel parameter -> 0.0 = 1 wave, no copies. Template default 0.22 made
             # A001 OSC2 run as "Kernels 2.5" (finding 2026-11-14).
             setp(f"Osc{n}WaveformDesity", 0.0, "1 kernel (off)")
+            # WaveformSpread: the Iridium Waveform osc is a 4-voice cluster and
+            # Spread detunes those voices. The template values (0.25/0.356/0.38)
+            # fattened EVERY converted osc into a cluster and drowned the
+            # Blofeld's inter-oscillator beating (A001: 1.45/2.9 Hz at C4/C5,
+            # measured 2026-11-26, docs/research/A001-LFO-2026-11-26.md).
+            # The Blofeld only spreads voices in unison mode -> 0.0 otherwise.
+            # Unisono Detune -> spread is UNCALIBRATED (norm() first
+            # approximation; see CALIBRATE.md, calibration candidate).
+            n_uni = unison_count(p.get("Allocation/Unisono", 0))
+            if n_uni > 1:
+                setp(f"Osc{n}WaveformSpread", norm(p.get("Unisono Detune", 0)),
+                     f"unison {int(n_uni) + 1} voices")
+            else:
+                setp(f"Osc{n}WaveformSpread", 0.0,
+                     "single voice per osc (Blofeld has no spread in poly/mono)")
         # CoarsePitch: Blofeld Octave (raw 64 = 8', steps of 12; raw > 64 = higher octave)
         # ATTENTION sign: raw 52 = -12 semi (16'), raw 76 = +12 semi (4')!
         # (old: 64 - raw gave +12 instead of -12 for Osc3 raw 52, one octave too high)

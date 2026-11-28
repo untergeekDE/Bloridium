@@ -158,12 +158,20 @@ freezes the anchors, document the measurement in
     88/96/112); affects 8/200 bank sounds (A003, A037, A048, A051, A071,
     A072, A099, E042) — a correction curve for amounts > 0.59 would only
     matter for those.
-11. **LFO → F1/F2 Cutoff depth** (A9) — measured 2026-11-26 on A001: IR
-    brightness wobble 9.6 dB where the BF shows none (raw 103 → amount
-    0.654). INIT-framework sweep over cutoff-mod amounts, centroid-mod
-    depth BF vs IR. See docs/research/A001-LFO-2026-11-26.md.
-12. **Drive / FM amounts** — unmeasured.
-13. **FX parameter scales** (Effect 1/2 Parameter 1–14) — confirmed gap: only
+11. **LFO → F1/F2 Cutoff depth, deep region** (A9b) — measured 2026-11-26
+    (LFO-CUTOFF-CALIB-2026-11-26.md): mapping confirmed correct up to raw
+    103 (both devices inert); from raw 112 the Iridium undershoots badly
+    (BF 11-42 dB vs IR ~0.3 dB), ~20/200 bank sounds affected. Needs an
+    IR-side amount sweep > 0.75 to build the curve — blocked on A11.
+12. **Sustained filter position / env-amount folding** (A11) — the
+    Iridium Filter1EnvAmount does NOT carry the sustain (measured
+    2026-11-27, FILTER-ENV-2026-11-27.md): A001 sustains BF 2593 Hz vs IR
+    ~1040 Hz. Fold `shift_semi(raw) x sustain` into the static
+    Filter1CutOff (Blofeld anchors exist: +5.4/+12/+23 semi at raw
+    74/80/88); keep EnvAmount for the transient. Includes release
+    behaviour.
+13. **Drive / FM amounts** — unmeasured.
+14. **FX parameter scales** (Effect 1/2 Parameter 1–14) — confirmed gap: only
     FX *types* are converted, no parameters (A001 chorus → IR defaults;
     2026-11-26). Start with chorus rate/depth/mix.
 

@@ -1048,6 +1048,22 @@ def test_f1_drive_uses_sat_lowpass_instead_of_fx_drive():
     assert "DriveType" not in ov        # no second (FX) drive stage
 
 
+def test_waveform_spread_follows_unison_state():
+    # Template WaveformSpread (0.25/0.356/0.38) fattened every converted osc
+    # into a 4-voice cluster and drowned the Blofeld's inter-oscillator
+    # beating (A001: 1.45/2.9 Hz, measured 2026-11-26). Poly/mono -> 0.0,
+    # unison -> norm(Unisono Detune) (uncalibrated first approximation).
+    a001 = bd.parse_sndd((REPO / "dumps/banks/A/A001.bin").read_bytes())  # poly
+    ov, _ = qpat_map.blofeld_to_qpat_params(a001)
+    assert ov["Osc1WaveformSpread"][0] == 0.0
+    assert ov["Osc2WaveformSpread"][0] == 0.0
+
+    a005 = bd.parse_sndd((REPO / "dumps/banks/A/A005.bin").read_bytes())  # unison 2
+    raw = int(a005["params"]["Unisono Detune"])
+    ov5, _ = qpat_map.blofeld_to_qpat_params(a005)
+    assert ov5["Osc1WaveformSpread"][0] == pytest.approx(raw / 127)
+
+
 def test_poly_mono_mode_follows_allocation_bit():
     # Blofeld Allocation/Unisono = 0uuu000a, bit 0 = mono. The Iridium has
     # PolyMonoMode 0=Poly / 1=Mono (verified live 2026-11-22, param-info 2870).

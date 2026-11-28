@@ -382,6 +382,24 @@ def main(argv=None) -> int:
                 # amp envelope decays too fast is logged as an error row and the
                 # run continues (3 silent sounds in a row -> abort: dead cable).
                 dead = rms < 2e-5 or (brms > 1e-4 and rms / brms < 1e-3)
+                # One-off voice glitches happen (E050 note 72 was silent once and
+                # scored 84.8 on the retry, 2026-11-23) -> retry twice before
+                # accepting a silent take.
+                for _attempt in range(2):
+                    if not dead:
+                        break
+                    time.sleep(0.6)
+                    data = capture_onset(blo, irr, note=note, vel=100,
+                                         hold=args.hold, tail=args.tail)
+                    bx = np.asarray(data[list(audio.CHANNELS["blofeld"]), :],
+                                    dtype=np.float64).mean(axis=0)
+                    ix = np.asarray(data[list(audio.CHANNELS["iridium"]), :],
+                                    dtype=np.float64).mean(axis=0)
+                    rms = float(np.sqrt(np.mean(ix ** 2)))
+                    brms = float(np.sqrt(np.mean(bx ** 2)))
+                    dead = rms < 2e-5 or (brms > 1e-4 and rms / brms < 1e-3)
+                    print(f"  {loc} note{note}: silent take, retry {_attempt + 1} "
+                          f"(rms {rms:.2e})", flush=True)
                 silent_streak = silent_streak + 1 if dead else 0
                 meta = {"mode": args.mode, "protocol": "onset", "blofeld": loc, "note": note,
                         "qpat": sd_name, "sd_dir": sd_dir, "slot": e["slot"]}
