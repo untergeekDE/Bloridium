@@ -4,9 +4,11 @@
 
 One fresh, systematic measurement pass over **every parameter that can be
 sensibly compared between Blofeld and Iridium via audio A/B**, recorded in a
-single master table. The user explicitly chose the **full fresh pass**: all
-parameters are re-measured under one protocol and one rig state, including the
-already-calibrated ones.
+single master table. **Revision 2026-11-28 (user decision, second round):**
+after a reuse audit the campaign runs **reuse-first** — existing measurements
+that meet the admission criteria are imported with provenance, only the gaps,
+the tainted rows and a spot-check set are measured fresh (see
+"Reuse-first rules").
 
 Why: the existing calibrations grew piecemeal (A1–A12, 2026-11-14 … 11-27).
 A complete pass (a) re-validates the 10 shipped calibrations in one dataset,
@@ -77,11 +79,68 @@ measured how, result, verdict, action.
 
 | Approach | What | Trade-off |
 |---|---|---|
-| **A — full fresh pass (chosen)** | Re-measure all inventory rows under one protocol/rig state | ~2–3× hardware time vs. B; redundancy for 10 recently calibrated params accepted for one consistent dataset |
-| B — gaps + spot-check | Measure only never-measured rows, keep existing anchors | Half the time, but a mixed-date dataset and no re-validation; rejected by the user ("von vorn an") |
+| **B' — reuse-first (chosen, 2026-11-28 revision)** | Import existing measurements that pass the admission criteria; measure gaps, tainted rows and spot-checks fresh | ~1–1.5 hardware sessions saved; mixed-date dataset accepted, provenance per row makes it honest |
+| A — full fresh pass (first choice, revised away) | Re-measure all inventory rows under one protocol/rig state | ~2–3× hardware time vs. B; one consistent dataset, but large redundancy for recently calibrated params |
 | C — inventory only | Table with statuses, no measurements | Rejected — the user wants measurements |
 
-The user picked A explicitly.
+The user picked A first, then revised to B' after the reuse audit (2026-11-28);
+the audit's tainted-rows findings are part of the rules below.
+
+## Reuse-first rules (2026-11-28 revision)
+
+**Admission criteria** — an existing measurement is importable only if all
+three hold:
+
+1. Same physical method as `CALIBRATE.md` §1 (audio-domain quantity, INIT
+   isolation, verified loads).
+2. The shipped converter mapping for that row has not changed since the
+   measurement date (audited via `git log -- bloridium/qpat_map.py`,
+   2026-11-14 … 2026-11-27).
+3. The recorded sweep covers the spec's sweep points for that condition.
+
+**Tainted rows — measured data exists but MUST be re-measured:**
+
+| Row | Why tainted |
+|---|---|
+| T1/T2 AmpEnv Attack/Decay | the 2026-11-22 time anchors were measured under **Lin** curves; converter 0.6.3 (same day, later) switched to RC/Exp/Exp — the shipped curve shape differs, so the anchor times do not describe the shipped mapping |
+| T7 LFO Fade | the 2026-11-21 measurement predates 0.6.6 (`LfoNDecay = 0` silenced every converted LFO) — "Iridium shows no fade" may be a dead-LFO artifact |
+| F7 Unisono Detune | converter 0.6.8 (2026-11-26) now also writes `OscNWaveformSpread` from Unisono Detune — the old measurement tested a stale configuration |
+
+**Per-row reuse map** (class: `import` = covered by existing data, `spot` =
+import + fresh 3-point spot-check, `extend` = partial import + gap
+measurement, `new` = fresh):
+
+| Row(s) | Class | Source / what is new |
+|---|---|---|
+| F2 | spot | PROFILING-INIT 2026-11-21 (±101 cent/norm); spot 32/64/96 |
+| F3 | spot | calib 200–205, 2026-11-14 Hz bridge; spot 32/64/112 |
+| T5 | spot | GLIDE-2026-11-21 anchors; spot + missing raw points (40/100 if absent) |
+| M1 | spot | MATRIX_PITCH_CAL 2026-11-21; spot + IR high-amount region check |
+| T6 | extend | lfo_measure.jsonl 2026-11-21 covers raw 20–80 + converted IR axis; **new: IR device-scale axis** (norm 0–1) |
+| M2 | extend | lfo_pitch_calib.jsonl 2026-11-26 covers 64–127 both paths; **new: IR device-scale axis > 0.748** |
+| M3 | extend | lfo_cutoff_calib.jsonl 2026-11-26 ≤ raw 103 / ≤ 0.75; **new: IR axis > 0.75** (A9b) |
+| M4 | extend | FILTER-ENV-2026-11-27 sustain behaviour; **new: transient peak + amount curve** |
+| M5 | extend | todo_measure_pulse_amt 2026-11-21 (2 extremes + known amt≠64 bug); **new: curve** |
+| M8 | import | Test E 2026-11-21 (cos 0.997/0.998, 0 %/100 %) |
+| L8 | extend | todo_measure_reverb 2026-11-21 covers mix 0/32/64/127; **new: decay** |
+| F1 | extend | semitone_slots A020 case 2026-11-22; **new: coarse/semitone sweep** |
+| F5 | extend | self-osc threshold (raw 113) stands; **new: dB curve** |
+| F8 | extend | count readback 2026-11-21 stands; **new: width re-check under 0.6.8** |
+| F4, F6, T1–T4, T7–T9, L1–L7, M6, M7, L9/L10 | new | never measured (T1/T2/T7 tainted, see above) |
+
+**Spot-check rows: F2, F3, T5, M1** — one per quantity class (cents, Hz
+bridge, time, semitones), each re-measured at 3 fresh points (neutral + mid +
+extreme) to validate the import. Spot conditions are always measured fresh
+and never seeded.
+
+**Import mechanism:** the survey log is **seeded with the curated values from
+the research docs / `CALIBRATE.md`** (small, precise, already validated),
+tagged with a provenance string (e.g. `doc:GLIDE-2026-11-21`). The runner's
+resume logic then measures exactly the spec conditions not yet logged. Legacy
+raw JSONLs (`recordings/*.jsonl`) are NOT parsed — they remain the raw
+evidence referenced by the provenance tags. Every master-table row carries its
+provenance: `imported (source, date)`, `spot-check`, `extend (source)`, or
+`fresh`.
 
 ## Inventory (the survey table rows)
 
@@ -238,12 +297,12 @@ are marked "below floor, n/a" instead of getting a false verdict.
 
 ## Sessions (grouped to minimize rig reconfiguration)
 
-| Session | Rows | Estimator focus |
+| Session | Rows (reuse-first scope) | Estimator focus |
 |---|---|---|
-| 1 — Pitch & filters | F1–F8 | FFT/heterodyne/Hz bridge, self-osc, spectral width |
-| 2 — Times | T1–T9 | envelope thresholds, glide, LFO rate/fade, tail autocorrelation |
-| 3 — Levels & velocity | L1–L6 | RMS/THD, velocity sweeps |
-| 4 — Mod depths & FX | M1–M8, L7–L8, L9*/L10* (stretch) | heterodyne depth, centroid depth, AM demod, reverb tail |
+| 1 — Pitch & filters | F1 extend, F2 spot, F3 spot, F4 new, F5 curve, F6 new, F7 new, F8 width re-check | FFT/heterodyne/Hz bridge, self-osc, spectral width |
+| 2 — Times | T1–T4 new (T1/T2: shipped curves), T5 spot + gaps, T6 IR-axis, T7 focused new, T8–T9 new | envelope thresholds, glide, LFO rate/fade, tail autocorrelation |
+| 3 — Levels & velocity | L1–L6 new | RMS/THD, velocity sweeps |
+| 4 — Mod depths & FX | M1 spot + IR-high, M2/M3 IR-axis, M4 transient, M5 curve, M6–M7 new, M8 import, L7 new, L8 decay, L9*/L10* stretch | heterodyne depth, centroid depth, AM demod, reverb tail |
 
 Each session: rig check (ports, Single mode, Global>MIDI on, noise floor) →
 rows in table order → log written incrementally → session summary appended to
