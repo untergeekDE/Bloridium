@@ -681,20 +681,23 @@ def _est_filter_env(bf_x, irr_x) -> dict:
     bf_dec/bf_rel/... for the journal."""
     def stages(x):
         traj = 20 * np.log10(_centroid_traj(x) + 1e-3)      # log-Hz trajectory
-        t_off = int(REL_NOTEOFF_S / 0.01)
+        i_off = _plateau_noteoff_idx(traj, REL_NOTEOFF_S)
+        t_off = i_off
         if len(traj) <= t_off + 30:
             return float("nan"), float("nan"), float("nan")
-        start = float(np.median(traj[:30]))
-        pk = int(np.argmax(traj))
-        pkv = float(traj[pk])
-        sus = float(np.median(traj[t_off - 30:t_off]))
-        final = float(np.median(traj[-30:]))
 
         def cross(i0, i1, target):
+            if i1 <= i0:
+                return float("nan")                 # peak after note-off: no stage
             seg = traj[i0:i1]
             idx = np.where((seg - target) * (seg[0] - target) <= 0)[0]
             return (int(idx[0]) + i0) * 0.01 if len(idx) else float("nan")
 
+        start = float(np.median(traj[:30]))
+        pk = int(np.argmax(traj))
+        pkv = float(traj[pk])
+        sus = float(np.median(traj[max(0, t_off - 30):t_off]))
+        final = float(np.median(traj[-30:]))
         atk = cross(0, pk, start + 0.1 * (pkv - start))      # 10 % rise
         atk_end = cross(0, pk, start + 0.9 * (pkv - start))
         atk = max(0.0, (atk_end - atk)) if np.isfinite(atk_end) and np.isfinite(atk) else float("nan")
@@ -722,7 +725,7 @@ def _register_session2() -> None:
         convert=qm.norm,
         estimator=lambda b, i: {"bf": _stage_time(b, "attack"),
                                 "irr": _stage_time(i, "attack")},
-        capture_cfg={"dur": 3.5})
+        capture_cfg={"dur": 3.5, "pre": 0.05})
 
     SETUPS["T2"] = RowSetup(
         bf_sdata=lambda v: _f_isolation({211: 0, 213: int(v), 214: 10, 217: 32}),
@@ -731,7 +734,7 @@ def _register_session2() -> None:
         convert=qm.norm,
         estimator=lambda b, i: {"bf": _stage_time(b, "decay"),
                                 "irr": _stage_time(i, "decay")},
-        capture_cfg={"dur": 4.0})
+        capture_cfg={"dur": 4.0, "pre": 0.05})
 
     SETUPS["T3"] = RowSetup(
         bf_sdata=lambda v: _f_isolation({211: 0, 213: 48, 214: 127, 217: int(v)}),
@@ -824,10 +827,50 @@ def _register_session2() -> None:
     # T1-T4, T7 (tainted), T8, T9: fresh, no seeds
 
 
+def _plateau_noteoff_idx(env: np.ndarray, t_off_expected_s: float,
+                         search_s: float = 0.4) -> int:
+    """Note-off frame: the last frame near the EXPECTED instant that still
+    sits at the plateau level. Audio-record has 0.1-0.3 s start latency, so
+    the thread-scheduled instant is only an anchor (session-2 evidence:
+    every T3 release measured nan with the fixed 1.15 s assumption)."""
+    fr = 0.01
+    i0 = max(0, int((t_off_expected_s - search_s) / fr))
+    i1 = min(len(env), int((t_off_expected_s + search_s) / fr) + 1)
+    if i1 - i0 < 3:
+        return int(t_off_expected_s / fr)
+    seg = env[i0:i1]
+    plateau = float(np.max(seg))
+    at_level = np.where(seg >= plateau - 3.0)[0]
+    return i0 + int(at_level[-1]) if len(at_level) else int(t_off_expected_s / fr)
+
+
 def _release_s(x) -> float:
     import _measure as M
-    return M.release_time_s(np.asarray(x, dtype=np.float64), REL_NOTEOFF_S,
-                            sr=M.SR)
+    x = np.asarray(x, dtype=np.float64)
+    sr = M.SR
+    fr = int(0.01 * sr)
+    n = len(x) // fr
+    env = 20 * np.log10(np.sqrt(np.mean(
+        x[:n * fr].reshape(n, fr) ** 2, axis=1)) + 1e-12)
+    i_off = _plateau_noteoff_idx(env, REL_NOTEOFF_S)
+    ref = float(env[i_off])
+    t_off = (i_off + 0.5) * 0.01
+    from_db, to_db = -20.0, -60.0
+
+    def cross(thr):
+        target = ref + thr
+        for i in range(i_off, n - 1):
+            if env[i + 1] < env[i] and (env[i] - target) * (env[i + 1] - target) <= 0:
+                if env[i] == env[i + 1]:
+                    return (i + 1) * 0.01
+                frac = (env[i] - target) / (env[i] - env[i + 1])
+                return i * 0.01 + frac * 0.01
+        return None
+
+    t_from, t_to = cross(from_db), cross(to_db)
+    if t_from is None or t_to is None:
+        return float("nan")
+    return float(t_to - t_from)
 
 
 def _lfo_rate(x) -> float:
