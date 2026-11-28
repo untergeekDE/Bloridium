@@ -522,6 +522,12 @@ class NotePort:
         self._out.close()
 
 
+def _skip_ir_cc7(row) -> bool:
+    """L2's hygiene exception applies only if the probe confirmed that CC7
+    writes the patch MainVolume (otherwise CC7 hygiene is safe everywhere)."""
+    return row.cc7_exception and bool(_load_probe().get("cc7_writes_mainvolume", False))
+
+
 def _apply_hygiene(bl, note_port: NotePort, skip_ir_cc7: bool) -> None:
     for ch, cc, val in hygiene_ccs(skip_ir_cc7=skip_ir_cc7):
         if ch == BLOFELD_CH:
@@ -563,6 +569,94 @@ def _load_probe() -> dict:
         import json as _json
         return _json.loads(p.read_text())
     return {}
+
+
+def _init_sdata() -> bytes:
+    """Init sound A066 SDATA (single sine, the CALIBRATE.md isolation base)."""
+    from profile_init_sweep import load_init
+    return load_init()["sdata"]
+
+
+def probe_rig(single_mode: bool | None = None) -> dict:
+    """Session-0 rig probe (hardware, user present, ~5 min).
+
+    Decides the L2 hygiene rule empirically (does CC7 write the patch
+    MainVolume?), measures the USB ground-loop noise floor on the Iridium
+    inputs, checks both devices are alive and tuned on their INIT programs,
+    and discovers the Launchpad DIN port for the quiet runs. Single mode is
+    confirmed on the device (channel scans are unreliable - check_blofeld_mode);
+    pass single_mode=True to pre-answer (stdin is unreliable after the audio
+    framework loads). Writes recordings/param_survey/probe.json.
+    """
+    import time
+    import mido  # noqa: F401  (environment sanity)
+    from bloridium import audio, midi
+    import _device_tool
+    import _measure as M
+
+    out: dict = {}
+    bl = midi.connect("blofeld")
+    irr = _device_tool.Iridium()
+    port = NotePort(_device_tool.PORT)
+    try:
+        # 1. CC7 vs MainVolume collision probe (decides the L2 exception)
+        mv0 = float(irr.get("MainVolume"))
+        irr.set_many([("MainVolume", 0.3)])
+        time.sleep(0.3)
+        port.cc(7, 127)
+        time.sleep(0.3)
+        mv1 = float(irr.get("MainVolume"))
+        out["cc7_writes_mainvolume"] = abs(mv1 - 0.3) > 1e-3
+        irr.set_many([("MainVolume", mv0)])            # restore
+        print(f"CC7/MainVolume: was {mv0:.4f}, set 0.3, CC7=127 -> {mv1:.4f} "
+              f"=> collision: {out['cc7_writes_mainvolume']}", flush=True)
+
+        # 2. noise floor on the Iridium inputs (USB ground loop)
+        _apply_hygiene(bl, port, skip_ir_cc7=False)
+        time.sleep(0.3)
+        d = audio.record(duration=2.0, channels=None)
+        out["noise_floor_db"] = round(_rms_db(_mono(d, "iridium")), 2)
+        out["noise_floor_blofeld_db"] = round(_rms_db(_mono(d, "blofeld")), 2)
+        print(f"noise floor: Iridium In 5/6 {out['noise_floor_db']} dBFS, "
+              f"Blofeld In 3/4 {out['noise_floor_blofeld_db']} dBFS", flush=True)
+
+        # 3. alive + tuned: one C4 on each device from the INIT programs
+        M.load_sndd_actual(bl, _init_sdata())
+        irr.cmd("init-patch", wait=1.2, timeout=1.5)
+        time.sleep(1.0)
+        bl.note_on(note=60, velocity=100)
+        port.note_on(note=60, velocity=100)
+        time.sleep(0.25)
+        d2 = audio.record(duration=1.2, channels=None)
+        bl.note_off(note=60)
+        port.note_off(note=60)
+        out["f0_blofeld_hz"] = round(_fft_peak_hz(_mono(d2, "blofeld"),
+                                                 audio.SAMPLERATE), 2)
+        out["f0_iridium_hz"] = round(_fft_peak_hz(_mono(d2, "iridium"),
+                                                 audio.SAMPLERATE), 2)
+        print(f"f0 (C4 = 261.63 Hz expected): Blofeld {out['f0_blofeld_hz']} Hz, "
+              f"Iridium {out['f0_iridium_hz']} Hz", flush=True)
+
+        # 4. Launchpad DIN port for the quiet runs (sessions 3/4)
+        out["launchpad_port"] = _find_launchpad_port()
+        if out["launchpad_port"] is None:
+            print("Launchpad DIN port: NOT FOUND - connect it before the "
+                  "quiet-run sessions", flush=True)
+        else:
+            print(f"Launchpad DIN port: {out['launchpad_port']}", flush=True)
+
+        # 5. Single mode: must be checked on the device (repo finding)
+        if single_mode is None:
+            ans = input("Blofeld in Single mode (Shift+Sound/Multi on the device)? [Y/n] ")
+            out["blofeld_single_mode"] = not ans.strip().lower().startswith("n")
+        else:
+            out["blofeld_single_mode"] = single_mode
+    finally:
+        port.close()
+        irr.close()
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    (LOG_DIR / "probe.json").write_text(json.dumps(out, indent=2))
+    return out
 
 
 def _record_condition(c: dict, row, setup: RowSetup, d, sr,
@@ -685,7 +779,7 @@ def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
             for take in range(1, row.takes + 1):
                 if (c["row"], c["axis"], c["value"], take) in done and not c.get("spot"):
                     continue
-                _apply_hygiene(bl, note_port, skip_ir_cc7=row.cc7_exception)
+                _apply_hygiene(bl, note_port, skip_ir_cc7=_skip_ir_cc7(row))
                 d = M.capture(bl, note_port, note=int(notes[0]),
                               vel=int(cfg.get("vel", 100)),
                               dur=float(cfg.get("dur", 2.0)),
@@ -746,7 +840,7 @@ def _quiet_pass(queued: list[dict], bl, log: Path, floor_db: float) -> None:
     try:
         for item in queued:
             c, setup = item["cond"], item["setup"]
-            _apply_hygiene(bl, port, skip_ir_cc7=ROWS[c["row"]].cc7_exception)
+            _apply_hygiene(bl, port, skip_ir_cc7=_skip_ir_cc7(ROWS[c["row"]]))
             d = M.capture(bl, port, note=item["note"], vel=item["vel"],
                           dur=item["dur"], pre=item["pre"])
             rec = _record_condition(c, ROWS[c["row"]], setup, d, M.SR, quiet=True)
@@ -802,6 +896,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--include-stretch", action="store_true")
     ap.add_argument("--log", type=Path, default=None)
     ap.add_argument("--probe", action="store_true", help="session-0 rig probe (Task 5)")
+    ap.add_argument("--single-mode", action="store_true",
+                    help="pre-answer the probe's Single-mode question (stdin is "
+                         "unreliable after the audio framework loads)")
     args = ap.parse_args(argv)
 
     if args.list:
@@ -838,7 +935,8 @@ def main(argv: list[str] | None = None) -> int:
         report(args.report, log=args.log)
         return 0
     if args.probe:
-        print("--probe is implemented in Task 5 (session 0)")
+        result = probe_rig(single_mode=args.single_mode)
+        print(json.dumps(result, indent=2))
         return 0
     ap.print_help()
     return 1
