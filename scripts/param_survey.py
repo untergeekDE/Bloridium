@@ -969,11 +969,13 @@ def _register_session3() -> None:
         estimator=_est_rms_db,
         capture_cfg={"dur": 2.0})
 
-    # L3: osc2 one octave up -> the ringmod sum tone at 3*f0 is unambiguous
+    # L3: osc2 one octave up -> the ringmod sum tone at 3*f0 is unambiguous.
+    # qpat key: RingModOsc1ToOsc2 (template-verified; 'RingmodOsc12' was a
+    # MAPPING-MASTER shorthand, not a real pid name - find-pid failed on it)
     SETUPS["L3"] = RowSetup(
         bf_sdata=lambda v: _f_isolation({17: 76, 24: 4, 71: int(v), 72: 64}),
-        irr_apply=lambda v: {"RingmodOsc12": float(v)},
-        verify=lambda v: [("RingmodOsc12", float(v))],
+        irr_apply=lambda v: {"RingModOsc1ToOsc2": float(v)},
+        verify=lambda v: [("RingModOsc1ToOsc2", float(v))],
         convert=qm.norm,
         estimator=_est_ringmod_db,
         capture_cfg={"dur": 2.0})
