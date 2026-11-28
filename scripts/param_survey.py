@@ -18,8 +18,10 @@ This module (Task 1): row registry + JSONL log with resume + seeding.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 
 REPO = Path(__file__).resolve().parent.parent
 LOG_DIR = REPO / "recordings/param_survey"
@@ -225,3 +227,184 @@ def seed_log(log: Path, rows: list[str]) -> int:
             done.add(key)
             n += 1
     return n
+
+
+# ---- verdict bands (Task 3) ----------------------------------------------
+
+QUANTITY_BANDS: dict[str, dict] = {
+    "pitch": {"cents": 10.0},           # 1200*log2(irr/bf); strict
+    "time": {"ratio_lo": 0.75, "ratio_hi": 4 / 3},
+    "level": {"db": 1.5},
+    "mod_pitch": {"rel": 0.10},
+    "mod_cutoff": {"db": 2.0},
+    "rate": {"rel": 0.10},
+}
+
+# log-x interpolation for these quantities (device scales are log there)
+_LOGX_QUANTITIES = ("pitch", "time", "rate")
+
+
+def _rel_spread(pts) -> float:
+    ys = [float(m) for _, m in pts]
+    lo, hi = min(ys), max(ys)
+    scale = max(abs(lo), abs(hi), 1e-9)
+    return (hi - lo) / scale
+
+
+def _interp(pts, x: float, logx: bool) -> float:
+    """Interpolate a (value, measured) curve at x; flat outside the range."""
+    pts = sorted(pts)
+    xs = [float(v) for v, _ in pts]
+    ys = [float(m) for _, m in pts]
+    if logx and min(xs) <= 0:
+        logx = False
+    if logx:
+        xs, x = np.log2(xs), np.log2(max(x, 1e-9))
+    import bisect
+    i = bisect.bisect_left(xs, x)
+    if i <= 0:
+        return ys[0]
+    if i >= len(xs):
+        return ys[-1]
+    x0, x1, y0, y1 = xs[i - 1], xs[i], ys[i - 1], ys[i]
+    if x1 == x0:
+        return y0
+    return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+
+
+def evaluate_row(quantity: str, bf_pts, irr_pts,
+                 convert=None) -> tuple[str, dict]:
+    """Verdict for one row: compare the Blofeld curve against the Iridium
+    curve, either pairwise (aligned lists, convert=None) or at the converted
+    Blofeld points (interpolating the Iridium device-scale curve).
+
+    Returns ("confirmed" | "curve" | "broken" | "na", details). Bands per the
+    spec: pitch +-10 cents (strict; the spec's "or +-5 % Hz, whichever looser"
+    clause was a drafting slip - it would confirm 84-cent errors, and the
+    plan's pitch tests pin 15 cents -> curve), times ratio 0.75..1.33,
+    levels +-1.5 dB, mod->pitch +-10 % relative, mod->cutoff +-2 dB,
+    rate +-10 %. Bands are post-hoc re-appliable to the recorded curves.
+    """
+    import math
+
+    band = QUANTITY_BANDS[quantity]
+    logx = quantity in _LOGX_QUANTITIES
+    bf_pts = sorted(bf_pts)
+    irr_pts = sorted(irr_pts)
+
+    bf_inert = _rel_spread(bf_pts) <= 0.02
+    irr_inert = _rel_spread(irr_pts) <= 0.02
+    if bf_inert and irr_inert:
+        return "na", {"reason": "both inert"}
+    if bf_inert or irr_inert:
+        return "broken", {"reason": "one-sided inert"}
+
+    if convert is not None:
+        pairs = []
+        for v, m in bf_pts:
+            mi = _interp(irr_pts, float(convert(v)), logx)
+            pairs.append((v, float(m), float(mi)))
+    else:
+        if len(bf_pts) != len(irr_pts):
+            return "broken", {"reason": "curve length mismatch"}
+        pairs = [(bv, float(bm), float(im))
+                 for (bv, bm), (_, im) in zip(bf_pts, irr_pts)]
+
+    # monotonicity: opposite directions between neighbours -> broken
+    for (v1, m1, mi1), (v2, m2, mi2) in zip(pairs, pairs[1:]):
+        db, di = m2 - m1, mi2 - mi1
+        if db != 0 and di != 0 and (db > 0) != (di > 0):
+            return "broken", {"reason": "non-monotone", "region": v2}
+
+    worst_ratio = None
+    worst_cents = None
+    worst_db = None
+    region = None
+    for v, m, mi in pairs:
+        ok = True
+        if quantity == "pitch":
+            if m <= 0 or mi <= 0:
+                ok = False
+            else:
+                cents = abs(1200 * math.log2(mi / m))
+                worst_cents = cents if worst_cents is None else max(worst_cents, cents)
+                ok = cents <= band["cents"]
+        elif quantity == "time":
+            if m <= 0 or mi <= 0:
+                ok = False
+            else:
+                r = mi / m
+                worst_ratio = r if worst_ratio is None else min(worst_ratio, r)
+                ok = band["ratio_lo"] <= r <= band["ratio_hi"]
+        elif quantity == "level":
+            d = abs(mi - m)
+            worst_db = d if worst_db is None else max(worst_db, d)
+            ok = d <= band["db"]
+        elif quantity == "mod_pitch":
+            if m == 0:
+                ok = abs(mi) <= 1e-9
+            else:
+                rel = abs(mi - m) / max(abs(m), 1e-9)
+                worst_ratio = (min(worst_ratio, mi / m) if worst_ratio is not None
+                               and m != 0 and mi != 0 else
+                               (mi / m if m != 0 and mi != 0 else worst_ratio))
+                ok = rel <= band["rel"]
+        elif quantity == "mod_cutoff":
+            d = abs(mi - m)
+            worst_db = d if worst_db is None else max(worst_db, d)
+            ok = d <= band["db"]
+        elif quantity == "rate":
+            if m <= 0 or mi <= 0:
+                ok = False
+            else:
+                rel = abs(1 - mi / m)
+                worst_ratio = (mi / m if worst_ratio is None
+                               else min(worst_ratio, mi / m))
+                ok = rel <= band["rel"]
+        if not ok and region is None:
+            region = v
+    verdict = "confirmed" if region is None else "curve"
+    details = {"region": region, "n_points": len(pairs)}
+    if worst_ratio is not None:
+        details["worst_ratio"] = worst_ratio
+    if worst_cents is not None:
+        details["worst_cents"] = worst_cents
+    if worst_db is not None:
+        details["worst_db"] = worst_db
+    return verdict, details
+
+
+# ---- hygiene / gates (Task 3) ---------------------------------------------
+
+# channels are 0-based: Blofeld MIDI ch 5 -> 4, Iridium Part 1 MIDI ch 6 -> 5
+BLOFELD_CH, IRIDIUM_CH = 4, 5
+
+
+def hygiene_ccs(skip_ir_cc7: bool = False) -> list[tuple[int, int, int]]:
+    """CC hygiene before every take: (channel, CC, value) for both devices.
+
+    CC123=0 (all notes off) + CC7=127 (volume; CC7=0 is silent!) on the
+    Blofeld channel and the Iridium channel. skip_ir_cc7 is the sanctioned
+    exception for rows whose condition IS the volume (L2, and only if the
+    session-0 probe shows CC7 writes the same parameter as MainVolume).
+    """
+    ccs = [(BLOFELD_CH, 123, 0), (BLOFELD_CH, 7, 127),
+           (IRIDIUM_CH, 123, 0)]
+    if not skip_ir_cc7:
+        ccs.append((IRIDIUM_CH, 7, 127))
+    return ccs
+
+
+def needs_quiet(level_db: float, floor_db: float, margin_db: float = 6.0) -> bool:
+    """A measured IR level this close to (or below) the USB ground-loop floor
+    needs a quiet run (USB unplugged) or an honest 'below floor, n/a' mark -
+    never a false 'Iridium inert' verdict."""
+    return level_db < floor_db + margin_db
+
+
+def sanity_ok(f0_measured: float, f0_expected: float, tol: float = 0.03) -> bool:
+    """Fundamental sanity check per take: a wrong patch in a buffer shows up
+    here immediately (CALIBRATE.md section 1.4)."""
+    if f0_expected <= 0:
+        return False
+    return abs(f0_measured / f0_expected - 1.0) <= tol
