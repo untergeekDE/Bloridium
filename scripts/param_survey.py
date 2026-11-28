@@ -713,7 +713,10 @@ def _register_session2() -> None:
     from bloridium import qpat_map as qm
 
     SETUPS["T1"] = RowSetup(
-        bf_sdata=lambda v: _f_isolation({211: int(v), 213: 32, 214: 0, 217: 32}),
+        # sustain raw 10 (~-22 dB plateau): the -20 dB decay crossing is
+        # measurable AND the note stays audible through the capture window
+        # (sustain 0 died before recording started - session-2 evidence)
+        bf_sdata=lambda v: _f_isolation({211: int(v), 213: 32, 214: 10, 217: 32}),
         irr_apply=lambda v: {"AmpEnvAttack": float(v)},
         verify=lambda v: [("AmpEnvAttack", float(v))],
         convert=qm.norm,
@@ -722,7 +725,7 @@ def _register_session2() -> None:
         capture_cfg={"dur": 3.5})
 
     SETUPS["T2"] = RowSetup(
-        bf_sdata=lambda v: _f_isolation({211: 0, 213: int(v), 214: 0, 217: 32}),
+        bf_sdata=lambda v: _f_isolation({211: 0, 213: int(v), 214: 10, 217: 32}),
         irr_apply=lambda v: {"AmpEnvDecay": float(v)},
         verify=lambda v: [("AmpEnvDecay", float(v))],
         convert=qm.norm,
