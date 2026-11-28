@@ -158,3 +158,123 @@ def classify(db, di, thr=2.0):
     if cos >= 0.50:
         return "teilweise", mb, mi, cos
     return "Mismatch", mb, mi, cos
+
+
+# ---- param survey estimators (2026-11-28 campaign) ------------------------
+
+def thd_db(x, f0: float, sr: int = SR, n_harm: int = 5) -> float:
+    """Total harmonic distortion in dB (rows L4: Filter Drive).
+
+    Harmonics 2..n_harm of f0 vs the fundamental peak. Sine test signals only;
+    noise-floor limited below ~-58 dBFS on the Iridium inputs (quiet runs).
+    """
+    x = np.asarray(x, dtype=np.float64)
+    x = x - x.mean()
+    X = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    df = sr / len(x)
+    k0 = int(round(f0 / df))
+    harm = [int(round(k0 * h)) for h in range(2, n_harm + 1)
+            if int(round(k0 * h)) < len(X)]
+    fund = float(X[k0]) if k0 < len(X) else 0.0
+    if fund <= 0 or not harm:
+        return float("nan")
+    thd = float(np.sqrt(sum(X[h] ** 2 for h in harm)) / fund)
+    return 20 * np.log10(max(thd, 1e-12))
+
+
+def release_time_s(x, t_noteoff_s: float, sr: int = SR,
+                   from_db: float = -20.0, to_db: float = -60.0) -> float:
+    """Time for the envelope to fall from from_db to to_db after a KNOWN
+    note-off (rows T3/T4). The caller knows when it sent note-off, so no
+    detection; thresholds are relative to the level at the note-off frame.
+    Returns nan if a threshold is never crossed inside the capture.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    fr = int(0.010 * sr)                                  # 10 ms RMS frames
+    n = len(x) // fr
+    if n < 3:
+        return float("nan")
+    env = np.sqrt(np.mean(x[:n * fr].reshape(n, fr) ** 2, axis=1))
+    times = (np.arange(n) + 0.5) * fr / sr
+    db = 20 * np.log10(env + 1e-12)
+    i0 = min(int(t_noteoff_s * sr / fr), n - 1)
+    ref = db[i0]
+
+    def cross(thr: float):
+        target = ref + thr
+        for i in range(i0, n - 1):
+            if db[i + 1] < db[i] and (db[i] - target) * (db[i + 1] - target) <= 0:
+                if db[i] == db[i + 1]:
+                    return times[i + 1]
+                frac = (db[i] - target) / (db[i] - db[i + 1])
+                return times[i] + frac * (times[i + 1] - times[i])
+        return None
+
+    t_from, t_to = cross(from_db), cross(to_db)
+    if t_from is None or t_to is None:
+        return float("nan")
+    return float(t_to - t_from)
+
+
+def echo_spacing_s(x, sr: int = SR, max_lag_s: float = 2.0) -> float | None:
+    """Echo spacing from the first dominant autocorrelation peak of the tail
+    (row T9: FX delay time). None if no peak > 0.2 x zero-lag.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    x = x - x.mean()
+    if not np.any(x):
+        return None
+    n = len(x)
+    X = np.fft.rfft(x, 2 * n)
+    ac = np.fft.irfft(X * np.conj(X), 2 * n)[: n]          # FFT autocorrelation
+    max_lag = min(int(max_lag_s * sr), n - 2)
+    min_lag = int(0.05 * sr)
+    r0 = float(ac[0])
+    if r0 <= 0 or max_lag <= min_lag:
+        return None
+    for lag in range(min_lag, max_lag):
+        if ac[lag] > 0.2 * r0 and ac[lag] >= ac[lag - 1] and ac[lag] > ac[lag + 1]:
+            a, b, c = ac[lag - 1], ac[lag], ac[lag + 1]
+            denom = a - 2 * b + c
+            d = 0.5 * (a - c) / denom if denom != 0 else 0.0
+            return float((lag + d) / sr)
+    return None
+
+
+def am_rate_hz(x, sr: int = SR, fmin: float = 0.05, fmax: float = 20.0) -> float:
+    """AM/tremolo rate in Hz from the RMS envelope spectrum (rows T6/T7/T8/L7).
+    10 ms RMS frames (100 Hz frame rate, Nyquist 50 Hz), parabolic peak
+    interpolation. Window >= 60 ms lesson applies to heterodyne pitch, not here.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    fr = int(0.010 * sr)
+    n = len(x) // fr
+    if n < 8:
+        return float("nan")
+    env = np.sqrt(np.mean(x[:n * fr].reshape(n, fr) ** 2, axis=1))
+    env = env - env.mean()
+    E = np.abs(np.fft.rfft(env * np.hanning(n)))
+    f = np.fft.rfftfreq(n, d=0.010)
+    m = (f >= fmin) & (f <= fmax)
+    if not m.any():
+        return float("nan")
+    k = int(np.argmax(np.where(m, E, 0)))
+    step = f[1] - f[0]
+    if 0 < k < len(E) - 1:
+        a, b, c = E[k - 1], E[k], E[k + 1]
+        denom = a - 2 * b + c
+        d = 0.5 * (a - c) / denom if denom != 0 else 0.0
+        return float((k + d) * step)
+    return float(k * step)
+
+
+def band_level_db(x, flo: float, fhi: float, sr: int = SR) -> float:
+    """Hann-FFT band energy in dB re 1.0 (rows F5/L3/L4: resonance peak,
+    ringmod sidebands, THD-adjacent band checks).
+    """
+    x = np.asarray(x, dtype=np.float64)
+    x = x - x.mean()
+    X = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    f = np.fft.rfftfreq(len(x), 1 / sr)
+    e = float(np.sqrt(np.sum(X[(f >= flo) & (f < fhi)] ** 2)))
+    return 20 * np.log10(e + 1e-12)
