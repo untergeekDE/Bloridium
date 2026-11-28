@@ -330,6 +330,16 @@ def evaluate_row(quantity: str, bf_pts, irr_pts,
     if len(pairs) < 2:
         return "na", {"reason": "all-nan pairs"}
 
+    # level quantities: normalize per device by its own median. Absolute dB
+    # across devices is meaningless - the rig has a ~9 dB input-gain offset
+    # between Blofeld (Scarlett 3/4) and Iridium (5/6) channels (L1 session-3
+    # evidence: identical program measured -24.6 vs -33.6 dBFS). The verdict
+    # must judge the CURVE shape, not the gain structure.
+    if quantity in ("level", "mod_cutoff"):
+        bf_med = float(np.median([m for _, m, _ in pairs]))
+        irr_med = float(np.median([mi for _, _, mi in pairs]))
+        pairs = [(v, m - bf_med, mi - irr_med) for v, m, mi in pairs]
+
     # monotonicity: opposite directions between neighbours -> broken.
     # A deadband of 2 % of each device's span absorbs noise dips (F5 evidence:
     # 36.63 -> 36.61 dB was noise, not a real sign flip).
@@ -952,9 +962,12 @@ def _est_centroid1(bf_x, irr_x) -> dict:
 def _register_session3() -> None:
     from bloridium import qpat_map as qm
 
-    # L1: osc 2 level swept against a fixed osc 1 reference (both sines)
+    # L1: osc 2 level swept against a fixed osc 1 reference (both sines).
+    # SDATA layout is level/balance INTERLEAVED: 61 O1-Level, 62 O1-Balance,
+    # 63 O2-Level, 64 O2-Balance (session-3 evidence: byte 62 = O1 balance
+    # left the BF level constant).
     SETUPS["L1"] = RowSetup(
-        bf_sdata=lambda v: _f_isolation({24: 4, 61: 96, 62: int(v)}),
+        bf_sdata=lambda v: _f_isolation({24: 4, 61: 96, 63: int(v)}),
         irr_apply=lambda v: {"Osc2Vol": float(v)},
         verify=lambda v: [("Osc2Vol", float(v))],
         convert=qm.norm,
