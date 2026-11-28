@@ -268,10 +268,13 @@ def test_l5_mirrors_shipped_converter():
 
 
 def test_l_builders_place_the_parameter_byte():
-    cases = [("L1", 62, 96), ("L2", 121, 64), ("L3", 71, 96),
+    cases = [("L1", 63, 96), ("L2", 121, 64), ("L3", 71, 96),
              ("L4", 81, 96), ("L5", 122, 64), ("L6", 88, 96)]
     for rid, idx, val in cases:
         assert SETUPS[rid].bf_sdata(val)[idx] == val, rid
+    # level/balance interleaved: byte 62 is O1 BALANCE, 63 is O2 LEVEL
+    s = SETUPS["L1"].bf_sdata(96)
+    assert s[62] == 0 and s[61] == 96
 
 
 def test_l4_verify_matches_fx_drive_context():
