@@ -334,8 +334,10 @@ def evaluate_row(quantity: str, bf_pts, irr_pts,
     # across devices is meaningless - the rig has a ~9 dB input-gain offset
     # between Blofeld (Scarlett 3/4) and Iridium (5/6) channels (L1 session-3
     # evidence: identical program measured -24.6 vs -33.6 dBFS). The verdict
-    # must judge the CURVE shape, not the gain structure.
-    if quantity in ("level", "mod_cutoff"):
+    # must judge the CURVE shape, not the gain structure. Depth measures
+    # (mod_cutoff etc.) are ratios already - gain-independent - and must NOT
+    # be normalized.
+    if quantity == "level":
         bf_med = float(np.median([m for _, m, _ in pairs]))
         irr_med = float(np.median([mi for _, _, mi in pairs]))
         pairs = [(v, m - bf_med, mi - irr_med) for v, m, mi in pairs]
