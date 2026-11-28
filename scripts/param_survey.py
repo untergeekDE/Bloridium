@@ -53,33 +53,40 @@ ROWS: dict[str, Row] = {
     # --- Session 1 - pitch & filters ------------------------------------
     "F1": Row("F1", "Osc Octave/Semitone -> OscNCoarsePitch", 1, "pitch",
               (52, 57, 63, 64, 65, 71, 76), 64,
+              irr_sweep=(12.0, 17.0, 23.0, 24.0, 25.0, 31.0, 36.0),
               reuse=("doc:semitone_slots-2026-11-22",),
-              notes="raw encodes semitones -12/-7/-1/0/+1/+7/+12 (raw 64 = +0)"),
+              notes="raw encodes semitones -12/-7/-1/0/+1/+7/+12 (raw 64 = +0); "
+                    "irr axis is the CoarsePitch ENUM 0..48 = -24..+24 semi (24 = +0), not 0..1"),
     "F2": Row("F2", "Osc Detune -> OscNFinePitch", 1, "pitch",
               (32, 48, 56, 64, 72, 80, 96), 64,
               reuse=("doc:PROFILING-INIT-2026-11-21",), spot=True,
               notes="heterodyne cents; +/-101 cent per norm on the Blofeld"),
     "F3": Row("F3", "F1/F2 Cutoff parallel -> FilterN CutOff", 1, "pitch",
               (32, 48, 64, 80, 96, 112), 64,
+              irr_sweep=(0.10, 0.25, 0.50, 0.75, 1.00),
               reuse=("doc:CALIBRATE-2026-11-14-calib-200-205",), spot=True,
-              notes="Hz bridge; Blofeld semitone steps around raw 64"),
+              notes="Hz bridge; Blofeld semitone steps around raw 64; IR device-scale axis = the Hz curve for the fix session"),
     "F4": Row("F4", "F2 Cutoff serial -> DigiFormerAmount (per Former model)", 1,
               "pitch", (32, 48, 64, 80, 96, 112), 64,
-              notes="serial context: Filter2State=Off, DigiFormerType Nave/PPG LP24; A12: no global scalar"),
+              irr_sweep=(0.25, 0.50, 0.75, 1.00),
+              notes="serial context: Filter2State=Off, DigiFormerType Nave LP24 (the SHIPPED serial model - other models are follow-up); A12: no global scalar"),
     "F5": Row("F5", "Filter Resonance -> FilterNReso / DigiFormerColor", 1, "level",
               (0, 32, 64, 80, 96, 104, 112, 120, 127), 0,
+              irr_sweep=(0.25, 0.50, 0.75, 0.90),
               reuse=("doc:CALIBRATE-self-osc-threshold-raw-113",),
-              notes="dB peak at f0 vs flat; threshold raw 113 -> 1.0 stands"),
+              notes="dB peak at f0 vs flat; threshold raw 113 -> 1.0 stands; IR device curve needed for the fix session"),
     "F6": Row("F6", "Filter Keytrack -> FilterNKeytrack", 1, "pitch",
               (0, 32, 64, 96, 127), 0,
-              notes="f0 at notes 48/60/72; delta Hz per octave"),
+              notes="centroid at notes 48/60/72; delta Hz per octave"),
     "F7": Row("F7", "Unisono Detune -> UnisonoDetune (+OscNWaveformSpread)", 1, "pitch",
               (0, 16, 32, 64, 96, 127), 0,
-              notes="TAINTED: 0.6.8 spread fix writes OscNWaveformSpread too - full fresh sweep, verify reads it"),
+              irr_sweep=(0.10, 0.25, 0.50, 0.75, 1.00),
+              notes="TAINTED: 0.6.8 spread fix writes OscNWaveformSpread too - full fresh sweep, verify reads it; >=3 s takes"),
     "F8": Row("F8", "Unisono Count -> UnisonoCount", 1, "pitch",
               (0, 16, 48, 112), 0,
+              irr_sweep=(0.0, 1.0, 3.0, 7.0),
               reuse=("doc:TODO-MEASURE-2026-11-21",),
-              notes="voices = (raw>>4)+1 -> 1/2/4/8; readback authoritative, width re-check at Detune 127 under 0.6.8"),
+              notes="raw = enum<<4 (0/1/3/7 = 1/2/4/8 voices, qpat_map.unison_count); irr axis = the UnisonoCount enum; readback authoritative, width at Detune 127 under 0.6.8"),
     # --- Session 2 - times ----------------------------------------------
     "T1": Row("T1", "AmpEnv Attack -> AmpEnvAttack", 2, "time",
               (0, 32, 64, 96, 127), 0,
@@ -410,6 +417,178 @@ def sanity_ok(f0_measured: float, f0_expected: float, tol: float = 0.03) -> bool
     return abs(f0_measured / f0_expected - 1.0) <= tol
 
 
+# ---- Session 1 setups: F rows (pitch & filters) ---------------------------
+#
+# Isolation per CALIBRATE.md section 1.1 (pattern: calib_lfo_pitch.base_sdata):
+# init A066, single sine, FX bypassed, all of the init sound's own modulation
+# paths off, neutral LFO fade. Only the parameter under test varies.
+
+def _sr() -> int:
+    from bloridium import audio
+    return audio.SAMPLERATE
+
+
+def _f_isolation(extra: dict) -> bytes:
+    from profile_init_sweep import load_init
+    from profile_todo_measure import with_overrides
+    b = {8: 4, 24: 0, 40: 0, 61: 127, 62: 0, 63: 0, 64: 0, 65: 0,
+         77: 1, 78: 127, 80: 0, 87: 64, 89: 0, 97: 0,
+         128: 0, 129: 0, 144: 0, 145: 0,
+         6: 0, 10: 0, 50: 0, 51: 64, 109: 0, 123: 0,
+         160: 0, 161: 40, 163: 0, 164: 0, 165: 0, 166: 0, 167: 64}
+    for m in range(16):
+        b[261 + 3 * m] = 0            # matrix source off
+        b[262 + 3 * m] = 0            # destination inert (Pitch)
+        b[263 + 3 * m] = 64            # amount neutral
+    b.update(extra)
+    return with_overrides(load_init()["sdata"], b)
+
+
+def _est_hz(bf_x, irr_x) -> dict:
+    """Dominant spectral peak in Hz (cutoff rows F3/F4 - self-osc / peak)."""
+    sr = _sr()
+    return {"bf": _fft_peak_hz(bf_x, sr), "irr": _fft_peak_hz(irr_x, sr)}
+
+
+def _est_semi(bf_x, irr_x) -> dict:
+    """Peak in semitones relative to C4 (coarse row F1)."""
+    sr = _sr()
+    return {"bf": 12.0 * np.log2(max(_fft_peak_hz(bf_x, sr), 1e-6) / NOTE_HZ),
+            "irr": 12.0 * np.log2(max(_fft_peak_hz(irr_x, sr), 1e-6) / NOTE_HZ)}
+
+
+def _est_cents(bf_x, irr_x) -> dict:
+    """Heterodyne mean detune in cents (F2; window 60 ms - 2nd-harmonic lesson)."""
+    from calib_lfo_pitch import inst_pitch_semi
+    sr = _sr()
+    fb = inst_pitch_semi(np.asarray(bf_x, dtype=np.float64), f0=NOTE_HZ, win_ms=60.0)
+    fi = inst_pitch_semi(np.asarray(irr_x, dtype=np.float64), f0=NOTE_HZ, win_ms=60.0)
+    return {"bf": 100.0 * float(np.nanmean(fb)), "irr": 100.0 * float(np.nanmean(fi))}
+
+
+def _est_reso_db(bf_x, irr_x) -> dict:
+    """Resonant emphasis: level of the cutoff band vs a band above it (F5)."""
+    import _measure as M
+    sr = _sr()
+    def peak_ref(x):
+        return M.band_level_db(x, 400.0, 480.0, sr) - M.band_level_db(x, 900.0, 1100.0, sr)
+    return {"bf": peak_ref(np.asarray(bf_x, dtype=np.float64)),
+            "irr": peak_ref(np.asarray(irr_x, dtype=np.float64))}
+
+
+def _est_centroid(bf_x, irr_x) -> dict:
+    """Spectral centroid in Hz (F6 keytrack, one capture per note)."""
+    def ct(x):
+        x = np.asarray(x, dtype=np.float64)
+        X = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+        f = np.fft.rfftfreq(len(x), 1 / _sr())
+        return float((f * X).sum() / max(X.sum(), 1e-12))
+    return {"bf": ct(bf_x), "irr": ct(irr_x)}
+
+
+def _est_width(bf_x, irr_x) -> dict:
+    """Spectral width around f0 (F7/F8 unison; >=3 s takes)."""
+    from profile_todo_measure import spectral_width
+    return {"bf": float(spectral_width(bf_x)),
+            "irr": float(spectral_width(irr_x))}
+
+
+def _register_session1() -> None:
+    from bloridium import qpat_map as qm
+
+    SETUPS["F1"] = RowSetup(
+        bf_sdata=lambda raw: _f_isolation({2: int(raw)}),
+        irr_apply=lambda cp: {"Osc1CoarsePitch": float(cp)},
+        verify=lambda cp: [("Osc1CoarsePitch", float(cp))],
+        convert=lambda raw: 24.0 + (int(raw) - 64),      # shipped: cp = 24 + semi
+        estimator=_est_semi)
+
+    SETUPS["F2"] = RowSetup(
+        bf_sdata=lambda raw: _f_isolation({3: int(raw)}),
+        irr_apply=lambda v: {"Osc1FinePitch": float(v)},
+        verify=lambda v: [("Osc1FinePitch", float(v))],
+        convert=qm.fine_pitch_norm,
+        estimator=_est_cents)
+
+    SETUPS["F3"] = RowSetup(
+        # resonance at self-osc level: the filter rings at cutoff (calib 200-205)
+        bf_sdata=lambda raw: _f_isolation({78: int(raw), 80: 120}),
+        irr_apply=lambda v: {"Filter1Reso": 1.0, "Filter1CutOff": float(v)},
+        verify=lambda v: [("Filter1CutOff", float(v)), ("Filter1Reso", 1.0)],
+        convert=qm.blofeld_cutoff_norm,
+        estimator=_est_hz,
+        capture_cfg={"f0_expected": 0})      # peak = cutoff, not the note
+
+    SETUPS["F4"] = RowSetup(
+        # serial: BF F2 rings (self-osc); IR side = the SHIPPED serial mapping
+        bf_sdata=lambda raw: _f_isolation({117: 1, 98: int(raw), 100: 120, 78: 127}),
+        irr_apply=lambda v: {"Filter2State": 2.0, "FilterFormerRouting": 1.0,
+                            "DigiFormerType": 7.0, "DigiFormerAmount": float(v),
+                            "DigiFormerColor": 1.0},
+        verify=lambda v: [("DigiFormerAmount", float(v))],
+        convert=qm.blofeld_cutoff_norm,       # shipped serial cutoff mapping
+        estimator=_est_hz,
+        capture_cfg={"f0_expected": 0})
+
+    SETUPS["F5"] = RowSetup(
+        # saw + cutoff 440: resonance lifts the 440 band vs the 1 kHz band
+        bf_sdata=lambda raw: _f_isolation({8: 0, 78: 64, 80: int(raw)}),
+        irr_apply=lambda v: {"Filter1Reso": float(v)},
+        verify=lambda v: [("Filter1Reso", float(v))],
+        convert=lambda raw: min(1.0, max(0, int(raw)) / qm.BLOFELD_RESO_SELF_OSC_RAW),
+        estimator=_est_reso_db)
+
+    SETUPS["F6"] = RowSetup(
+        bf_sdata=lambda raw: _f_isolation({8: 0, 78: 64, 86: int(raw)}),
+        irr_apply=lambda v: {"Filter1Keytrack": float(v)},
+        verify=lambda v: [("Filter1Keytrack", float(v))],
+        convert=qm.norm,
+        estimator=_est_centroid,
+        capture_cfg={"notes": [48, 60, 72], "f0_expected": 0})
+
+    SETUPS["F7"] = RowSetup(
+        bf_sdata=lambda raw: _f_isolation({58: 0x40, 59: int(raw)}),   # 5 voices
+        # shipped 0.6.8 writes UnisonoDetune AND OscNWaveformSpread jointly
+        irr_apply=lambda v: {"UnisonoDetune": float(v), "Osc1WaveformSpread": float(v)},
+        verify=lambda v: [("UnisonoDetune", float(v)),
+                         ("Osc1WaveformSpread", float(v))],
+        convert=qm.norm,
+        estimator=_est_width,
+        capture_cfg={"dur": 3.5})
+
+    SETUPS["F8"] = RowSetup(
+        bf_sdata=lambda raw: _f_isolation({58: int(raw), 59: 127}),
+        irr_apply=lambda v: {"UnisonoCount": float(v)},
+        verify=lambda v: [("UnisonoCount", float(v))],
+        convert=qm.unison_count,
+        estimator=_est_width,
+        capture_cfg={"dur": 3.5})
+
+    # seeds (curated research-doc values, provenance-tagged; spec reuse map)
+    SEEDS.setdefault("F2", [])
+    SEEDS["F2"] += [
+        {"row": "F2", "axis": "bf", "value": 0.0, "take": 1,
+         "measures": {"bf": -101.0, "irr": -101.0},
+         "provenance": "doc:PROFILING-INIT-2026-11-21"},
+        {"row": "F2", "axis": "bf", "value": 32.0, "take": 1,
+         "measures": {"bf": -50.0, "irr": -51.0},
+         "provenance": "doc:PROFILING-INIT-2026-11-21"},
+        {"row": "F2", "axis": "bf", "value": 64.0, "take": 1,
+         "measures": {"bf": 0.0, "irr": 0.0},
+         "provenance": "doc:PROFILING-INIT-2026-11-21"},
+        {"row": "F2", "axis": "bf", "value": 127.0, "take": 1,
+         "measures": {"bf": 100.0, "irr": 101.0},
+         "provenance": "doc:PROFILING-INIT-2026-11-21"},
+    ]
+    SEEDS.setdefault("F3", [])
+    SEEDS["F3"].append(
+        {"row": "F3", "axis": "bf", "value": 64.0, "take": 1,
+         "measures": {"bf": 440.0, "irr": 440.0},
+         "provenance": "doc:CALIBRATE-2026-11-14-calib-200-205"})
+    # F5/F1/F8: no numeric seeds exist (threshold/readback/case claims only -
+    # documented in the registry reuse tags; the fresh sweep is the data)
+
+
 # ---- session runner (Task 4) ----------------------------------------------
 
 NOTE_HZ = 261.63          # C4, note 60
@@ -571,6 +750,15 @@ def _load_probe() -> dict:
     return {}
 
 
+def _flatten_overrides(ov: dict) -> dict[str, float]:
+    """`overrides_for()` (qpat_map) returns {key: (value, label)} tuples;
+    the QUIR set-param path needs plain floats."""
+    out: dict[str, float] = {}
+    for k, v in ov.items():
+        out[k] = float(v[0]) if isinstance(v, (tuple, list)) else float(v)
+    return out
+
+
 def _init_sdata() -> bytes:
     """Init sound A066 SDATA (single sine, the CALIBRATE.md isolation base)."""
     from profile_init_sweep import load_init
@@ -659,31 +847,47 @@ def probe_rig(single_mode: bool | None = None) -> dict:
     return out
 
 
-def _record_condition(c: dict, row, setup: RowSetup, d, sr,
+def _record_condition(c: dict, row, setup: RowSetup,
+                       captures: dict[int, np.ndarray], sr,
                        quiet: bool = False) -> dict:
-    """Estimate one capture of one condition; returns the log record."""
-    bf_x = _mono(d, "blofeld")
-    irr_x = _mono(d, "iridium")
-    cfg = setup.capture_cfg
-    notes = cfg.get("notes", [cfg.get("note", 60)])
+    """Estimate one condition from per-note captures (single note = key 60
+    default; multi-note rows like F6 pass one capture per note)."""
     measures: dict[str, float] = {}
-    f0_bf = f0_irr = 0.0
-    for note in notes:
-        suffix = "" if len(notes) == 1 else f"_{note}"
-        f0_exp = 440.0 * 2 ** ((note - 69) / 12.0)
+    for note, d in sorted(captures.items()):
+        suffix = "" if len(captures) == 1 else f"_{int(note)}"
+        bf_x = _mono(d, "blofeld")
+        irr_x = _mono(d, "iridium")
         m = setup.estimator(bf_x, irr_x)
         for k, v in m.items():
-            measures[f"{k}{suffix}"] = v
-        f0_bf = _fft_peak_hz(bf_x, sr)
-        f0_irr = _fft_peak_hz(irr_x, sr)
-        expected = cfg.get("f0_expected", f0_exp if len(notes) == 1 else None)
-        if expected is not None:
-            measures[f"f0_bf{suffix}"] = f0_bf
-            measures[f"f0_irr{suffix}"] = f0_irr
+            measures[f"{k}{suffix}"] = float(v)
+        if setup.capture_cfg.get("f0_expected", -1) != 0:   # 0 disables f0 sanity
+            measures[f"f0_bf{suffix}"] = _fft_peak_hz(bf_x, sr)
+            measures[f"f0_irr{suffix}"] = _fft_peak_hz(irr_x, sr)
+        measures[f"rms_db_bf{suffix}"] = _rms_db(bf_x)
+        measures[f"irr_db{suffix}"] = _rms_db(irr_x)
     rec = {"row": c["row"], "axis": c["axis"], "value": float(c["value"]),
            "take": int(c["take"]), "spot": bool(c.get("spot", False)),
            "quiet": quiet, "verified": True, "measures": measures}
     return rec
+
+
+def _sane(rec: dict, setup: RowSetup) -> bool:
+    """Per-take sanity: every logged f0 measure must sit within tolerance of
+    its note (a wrong patch in a buffer shows up immediately); rows that
+    disable f0 (cfg f0_expected=0, e.g. spectral-peak rows) fall back to an
+    RMS liveliness check."""
+    measures = rec["measures"]
+    f0_keys = [k for k in measures if k.startswith("f0_bf")]
+    if f0_keys:
+        for k in f0_keys:
+            note = int(k[5:].rsplit("_", 1)[-1]) if "_" in k[5:] \
+                else int(setup.capture_cfg.get("note", 60))
+            expected = setup.capture_cfg.get("f0_expected") or \
+                440.0 * 2 ** ((note - 69) / 12.0)
+            if not sanity_ok(measures[k], float(expected)):
+                return False
+        return True
+    return any(v > -70.0 for k, v in measures.items() if k.startswith("rms_db_bf"))
 
 
 def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
@@ -749,7 +953,8 @@ def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
             base_ov = None
             try:
                 from profile_todo_measure import overrides_for
-                base_ov = overrides_for(actual if actual is not None else sdata)
+                base_ov = _flatten_overrides(
+                    overrides_for(actual if actual is not None else sdata))
                 irr.set_many(sorted(base_ov.items()))
             except Exception as exc:
                 print(f"  WARN {c['row']}: base apply: {exc}", flush=True)
@@ -775,19 +980,24 @@ def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
             except Exception as exc:
                 print(f"  WARN {c['row']}: apply_fx: {exc}", flush=True)
             cfg = setup.capture_cfg
-            notes = cfg.get("notes", [cfg.get("note", 60)])
+            notes = list(cfg.get("notes", [cfg.get("note", 60)]))
             for take in range(1, row.takes + 1):
                 if (c["row"], c["axis"], c["value"], take) in done and not c.get("spot"):
                     continue
                 _apply_hygiene(bl, note_port, skip_ir_cc7=_skip_ir_cc7(row))
-                d = M.capture(bl, note_port, note=int(notes[0]),
-                              vel=int(cfg.get("vel", 100)),
-                              dur=float(cfg.get("dur", 2.0)),
-                              pre=float(cfg.get("pre", 0.35)))
-                rec = _record_condition(c, row, setup, d, M.SR)
-                irr_lvl = rec["measures"].get("irr_db")
+                captures: dict[int, np.ndarray] = {}
+                for note in notes:
+                    captures[int(note)] = M.capture(
+                        bl, note_port, note=int(note),
+                        vel=int(cfg.get("vel", 100)),
+                        dur=float(cfg.get("dur", 2.0)),
+                        pre=float(cfg.get("pre", 0.35)))
+                rec = _record_condition(c, row, setup, captures, M.SR)
+                irr_lvls = [v for k, v in rec["measures"].items()
+                            if k.startswith("irr_db")]
+                irr_lvl = min(irr_lvls) if irr_lvls else None
                 if row.quiet and irr_lvl is not None and needs_quiet(irr_lvl, floor_db):
-                    quiet_queue.append({"cond": c, "setup": setup, "note": int(notes[0]),
+                    quiet_queue.append({"cond": c, "setup": setup, "notes": notes,
                                         "vel": int(cfg.get("vel", 100)),
                                         "dur": float(cfg.get("dur", 2.0)),
                                         "pre": float(cfg.get("pre", 0.35))})
@@ -795,15 +1005,9 @@ def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
                           f"take {take} (irr {irr_lvl:.1f} dB vs floor {floor_db:.1f})",
                           flush=True)
                     break
-                f0_exp = cfg.get("f0_expected")
-                if f0_exp is None:
-                    f0_exp = 440.0 * 2 ** ((int(notes[0]) - 69) / 12.0)
-                sane = sanity_ok(rec["measures"].get("f0_bf", 0.0), f0_exp) \
-                    if "f0_bf" in rec["measures"] else _rms_db(_mono(d, "blofeld")) > -70.0
-                if not loggable(verified, sane):
+                if not loggable(verified, _sane(rec, setup)):
                     print(f"  RETRY {c['row']} {c['axis']}={c['value']} take {take} "
-                          f"(sanity failed, f0={rec['measures'].get('f0_bf', 0):.1f} Hz)",
-                          flush=True)
+                          f"(sanity failed: {rec['measures']})", flush=True)
                     continue
                 append_record(log, rec)
                 done.add((rec["row"], rec["axis"], rec["value"], rec["take"]))
@@ -841,10 +1045,16 @@ def _quiet_pass(queued: list[dict], bl, log: Path, floor_db: float) -> None:
         for item in queued:
             c, setup = item["cond"], item["setup"]
             _apply_hygiene(bl, port, skip_ir_cc7=_skip_ir_cc7(ROWS[c["row"]]))
-            d = M.capture(bl, port, note=item["note"], vel=item["vel"],
-                          dur=item["dur"], pre=item["pre"])
-            rec = _record_condition(c, ROWS[c["row"]], setup, d, M.SR, quiet=True)
-            lvl = rec["measures"].get("irr_db")
+            captures = {}
+            for note in item["notes"]:
+                captures[int(note)] = M.capture(bl, port, note=int(note),
+                                                vel=item["vel"], dur=item["dur"],
+                                                pre=item["pre"])
+            rec = _record_condition(c, ROWS[c["row"]], setup, captures, M.SR,
+                                    quiet=True)
+            lvl = min(v for k, v in rec["measures"].items()
+                      if k.startswith("irr_db")) \
+                if any(k.startswith("irr_db") for k in rec["measures"]) else None
             rec["below_floor"] = bool(lvl is not None and needs_quiet(lvl, floor_db))
             append_record(log, rec)
             print(f"  ok(quiet) {c['row']} {c['axis']}={c['value']} "
@@ -940,6 +1150,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     ap.print_help()
     return 1
+
+
+# session-1 row setups register at import (tests exercise the builders;
+# sessions 2-4 will register theirs the same way)
+_register_session1()
 
 
 if __name__ == "__main__":

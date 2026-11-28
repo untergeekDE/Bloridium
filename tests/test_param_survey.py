@@ -13,7 +13,7 @@ for p in (REPO, REPO / "scripts"):
         sys.path.insert(0, str(p))
 
 from param_survey import (  # noqa: E402
-    ROWS, SEEDS, SESSIONS, append_record, evaluate_row, hygiene_ccs,
+    ROWS, SEEDS, SESSIONS, SETUPS, append_record, evaluate_row, hygiene_ccs,
     load_log, loggable, needs_quiet, sanity_ok, seed_log, session_plan,
 )
 
@@ -43,6 +43,7 @@ def test_registry_flags():
 
 def test_seed_log_imports_with_provenance(tmp_path):
     p = tmp_path / "log.jsonl"
+    saved = SEEDS.get("F2")
     SEEDS["F2"] = [{"row": "F2", "axis": "bf", "value": 32.0, "take": 1,
                     "cents": 25.2, "provenance": "doc:PROFILING-INIT-2026-11-21"}]
     try:
@@ -50,7 +51,10 @@ def test_seed_log_imports_with_provenance(tmp_path):
         assert seed_log(p, ["F2"]) == 0          # ... and never twice
         assert ("F2", "bf", 32.0, 1) in load_log(p)
     finally:
-        SEEDS.pop("F2", None)
+        if saved is None:
+            SEEDS.pop("F2", None)
+        else:
+            SEEDS["F2"] = saved
 
 
 def test_log_roundtrip(tmp_path):
@@ -164,3 +168,53 @@ def test_loggable_gate():
 def test_quiet_values_flagged():
     assert needs_quiet(-70.0, -58.0)
     assert evaluate_row("level", [(0.0, -70.0)], [(0.0, -70.0)])[0] == "na"
+
+
+# ---- Task 6: session-1 F-row setup builders -------------------------------
+
+def test_flatten_overrides():
+    from param_survey import _flatten_overrides
+    ov = {"Filter1CutOff": (0.51, "440 Hz"), "Filter1Reso": 0.25}
+    flat = _flatten_overrides(ov)
+    assert flat == {"Filter1CutOff": 0.51, "Filter1Reso": 0.25}
+
+
+def test_f_builders_place_the_parameter_byte():
+    cases = [("F1", 2, 65), ("F2", 3, 96), ("F3", 78, 96), ("F5", 80, 104),
+             ("F6", 86, 32), ("F7", 59, 32), ("F8", 58, 48)]
+    for rid, idx, val in cases:
+        assert SETUPS[rid].bf_sdata(val)[idx] == val, rid
+
+
+def test_f_isolation_bytes_intact():
+    s = SETUPS["F2"].bf_sdata(96)
+    assert s[128] == 0                    # FX1 bypass
+    assert s[129] == 0                    # FX1 mix
+    assert s[261] == 0 and s[262] == 0 and s[263] == 64   # matrix row 1 off + neutral
+    assert s[167] == 64                   # LFO1 fade neutral (0.6.6 lesson)
+    assert s[61] == 127 and s[62] == 0    # only osc 1 audible
+    assert s[80] == 0                     # resonance neutral in the base
+
+
+def test_f_convert_matches_shipped_mappings():
+    import math
+    assert SETUPS["F2"].convert(96) == 0.5 + (96 - 64) / 127.0
+    assert SETUPS["F1"].convert(76) == 36.0                # +12 semi -> cp 36
+    assert SETUPS["F8"].convert(112) == 7.0                # 8 voices -> enum 7
+    # cutoff via the Hz bridge: raw 64 -> 440 Hz both sides
+    norm64 = SETUPS["F3"].convert(64)
+    hz = 10 ** (0.9117 + 3.387 * norm64)
+    assert abs(hz - 440.0) < 1.0
+    assert SETUPS["F5"].convert(120) == 1.0                # raw/113 clamp
+
+
+def test_f7_writes_and_verifies_spread():
+    apply = SETUPS["F7"].irr_apply(0.75)
+    assert apply == {"UnisonoDetune": 0.75, "Osc1WaveformSpread": 0.75}
+    assert ("Osc1WaveformSpread", 0.75) in SETUPS["F7"].verify(0.75)
+
+
+def test_f2_f3_seeds_carry_provenance():
+    assert len(SEEDS["F2"]) == 4
+    assert all(r["provenance"].startswith("doc:") for r in SEEDS["F2"])
+    assert len(SEEDS["F3"]) == 1 and SEEDS["F3"][0]["value"] == 64.0
