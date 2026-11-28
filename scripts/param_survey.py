@@ -323,10 +323,18 @@ def evaluate_row(quantity: str, bf_pts, irr_pts,
         pairs = [(bv, float(bm), float(im))
                  for (bv, bm), (_, im) in zip(bf_pts, irr_pts)]
 
-    # monotonicity: opposite directions between neighbours -> broken
+    # monotonicity: opposite directions between neighbours -> broken.
+    # A deadband of 2 % of each device's span absorbs noise dips (F5 evidence:
+    # 36.63 -> 36.61 dB was noise, not a real sign flip).
+    bf_vals = [m for _, m, _ in pairs]
+    irr_vals = [mi for _, _, mi in pairs]
+    bf_eps = 0.02 * max(max(bf_vals) - min(bf_vals), 1e-9)
+    irr_eps = 0.02 * max(max(irr_vals) - min(irr_vals), 1e-9)
     for (v1, m1, mi1), (v2, m2, mi2) in zip(pairs, pairs[1:]):
         db, di = m2 - m1, mi2 - mi1
-        if db != 0 and di != 0 and (db > 0) != (di > 0):
+        if abs(db) <= bf_eps or abs(di) <= irr_eps:
+            continue                     # either side flat within noise
+        if (db > 0) != (di > 0):
             return "broken", {"reason": "non-monotone", "region": v2}
 
     worst_ratio = None

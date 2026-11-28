@@ -17,6 +17,33 @@ Reuse-first provenance: `imported (source, date)` · `spot-check` ·
 switch post-dates the 0.6.2 Lin anchors), T7 (pre-0.6.6 dead-LFO artifact
 suspicion), F7 (0.6.8 spread fix changes this mapping).
 
+## Session 1 — pitch & filter rows (2026-11-28)
+
+`recordings/param_survey/session1.jsonl` (170 planned conditions; seeds + fresh
+measurements after two runner fixes: verify tolerance 5e-3 for the 3-decimal
+QUIR readback; pitch-row sanity via `f0_of`). Two rig incidents, see §Session 0
+(enumerated-but-silent Iridium; both were the readback-tolerance bug, not DTD).
+
+| Row | Verdict | Evidence (bf vs irr, fresh take 1 unless noted) | Action |
+|---|---|---|---|
+| F1 Coarse | ✅ **confirmed** | 14 points, worst **1.65 cent**; e.g. raw 52: 131.0/131.0 Hz; raw 76: 523.0/523.0 Hz | none |
+| F2 Detune | ✅ **confirmed** | 18 points (incl. 4 seeds), worst **1.19 cent**; spot points re-validated the 2026-11-21 calibration | none |
+| F3 Cutoff parallel | 📏 curve (method-limited) | raw 32: 69.5/69.5 Hz **exact**; raw 48: 179.5/175.0 (bf rings +48 cent above the manual's semitone-step claim — new anchor data); above raw ~80 the self-osc ring drops below the input peak on BOTH devices (FFT peak = note) and the raw-64 IR ring is marginal (seed 440 vs fresh 261.5) | anchor-curve proposal for the BF ring deviation at the low end; ring method reliable only raw 32–80 |
+| F4 Cutoff serial | ⚠️ setup-broken (no converter verdict) | BF serial chain did not engage F2 in the isolation context (peak = input sine at every condition; IR DigiFormer data exists as anchors) | fix the isolation's serial context (F2 enable/type/routing bytes), re-measure; A12 on real sounds says the serial mapping basically works |
+| F5 Resonance | 📏 **curve** | bf 24.3→36.6 dB vs irr 23.9→36.1; **+6.2 dB at raw 32** (IR compresses at the low end), ≤0.5 dB above raw 64; ≥ raw 120 the Blofeld self-oscillates (sanity correctly refused — threshold ~113 confirmed) | anchor curve: boost the IR norm in the raw 0–64 region (e.g. norm(raw/80) instead of /113) |
+| F6 Keytrack | 📏 curve (setup-sensitive) | raw 0 (fixed cutoff): both track identically (n72 centroid 8604/8538 Hz — cutoff sits between fundamental and harmonics there); raw ≥ 96: large divergence (n48: bf 4265 vs irr 1469, −65 %) — reference point/curve of FilterNKeytrack differs | focused re-measure with cutoff ≈ 2×f0 (measurable regime), then anchor curve |
+| F7 Unisono Detune (0.6.8: Detune+Spread) | 📏 **curve** | 5 voices, widths: raw 16: 1.39 vs 0.43 Hz (**31 %**), raw 32: 2.70 vs 0.54 (**20 %**), raw 64: 5.36 vs 2.47 (46 %), raw 127: 10.61 vs 9.04 (85 %) — the 2026-11-21 compression finding, now quantified under the joint 0.6.8 mapping | anchor curve for low-detune boost; IR device curve logged as anchors (0.10→1.00) |
+| F8 Unisono Count | ✅/📏 borderline | count itself readback-verified (authoritative); width at detune 127: 7.51/7.77 (2 v), 8.30/9.15 (4 v, +10.2 %), 6.45/9.01 (8 v) — same ballpark, the width metric cannot separate counts (known) | count mapping stands; no audio action |
+
+Runner/estimator lessons (folded into the fixes, see commits):
+- Blofeld SHAPES: **0 = off** (silence!), 2 = Saw, 4 = Sine — isolation must
+  never use 0.
+- Filter 2 Type 0 = off → serial chain silent; serial isolation needs F2 type ≥ 1.
+- FFT-peak cutoff measurement saturates on the input note once the self-osc
+  ring drops below it — a two-peak estimator (ring vs note) would extend F3.
+- Monotonicity verdicts need a 2 %-of-span deadband (0.02 dB noise dips are
+  not sign flips).
+
 ## Session 0 — rig probe (2026-11-28)
 
 `recordings/param_survey/probe.json` (raw), run with `--probe --single-mode`

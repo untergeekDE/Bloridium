@@ -95,6 +95,15 @@ def test_evaluate_broken_one_sided_inert():
     assert evaluate_row("level", bf, irr)[0] == "broken"
 
 
+def test_evaluate_monotonicity_ignores_noise_dips():
+    """A dip within the 2 %-of-span deadband is noise, not a sign flip
+    (F5 session-1 evidence: 36.63 -> 36.61 dB tripped 'non-monotone')."""
+    bf = [(0, 24.3), (32, 30.2), (64, 35.4), (96, 36.63), (112, 36.61)]
+    irr = [(0, 23.9), (32, 24.1), (64, 34.0), (96, 36.1), (112, 36.1)]
+    verdict, _ = evaluate_row("level", bf, irr)
+    assert verdict in ("confirmed", "curve")      # NOT "broken"
+
+
 def test_evaluate_pitch_band():
     bf = [(32, 440.0), (64, 466.16), (96, 493.88)]
     dev15 = [(v, m * 2 ** (15 / 1200)) for v, m in bf]   # +15 cents
