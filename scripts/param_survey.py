@@ -721,12 +721,19 @@ def _apply_hygiene(bl, note_port: NotePort, skip_ir_cc7: bool) -> None:
             note_port.cc(cc, val, channel=ch)
 
 
+# QUIR get-param replies are quantized to 3 decimals (measured: want 0.27429
+# -> got 0.274, 2026-11-28 session 1) - verify tolerance must sit above the
+# readback quantization (established scripts use 0.002; 0.005 for margin).
+VERIFY_TOL = 5e-3
+
+
 def _verify_irr(irr, targets: list[tuple[str, float]], retries: int = 3) -> bool:
     """Readback of the parameter under test, with retries (QUIR flakiness)."""
     import time
     for _ in range(retries):
         try:
-            if all(abs(irr.get(name) - float(exp)) < 1e-4 for name, exp in targets):
+            if all(abs(irr.get(name) - float(exp)) < VERIFY_TOL
+                   for name, exp in targets):
                 return True
         except Exception:
             pass
