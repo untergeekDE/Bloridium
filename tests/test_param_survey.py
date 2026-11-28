@@ -172,6 +172,39 @@ def test_quiet_values_flagged():
 
 # ---- Task 6: session-1 F-row setup builders -------------------------------
 
+def _mk_setup(cfg: dict):
+    """Minimal RowSetup stand-in for testing _sane."""
+    from dataclasses import dataclass as _dc
+    @_dc
+    class _S:
+        capture_cfg: dict
+    return _S(cfg)
+
+
+def test_sane_accepts_pitch_shifted_f0_via_f0_of():
+    from param_survey import _sane
+    setup = _mk_setup({"f0_of": lambda v, note: 261.63 * 2 ** ((v - 64) / 12.0)})
+    g = {"row": "F1", "axis": "bf", "value": 52.0}
+    rec = {"measures": {"f0_bf": 131.0}}          # F1 raw 52 = -12 semi = C3
+    assert _sane(g, rec, setup)
+
+
+def test_sane_rejects_wrong_patch_at_neutral():
+    from param_survey import _sane
+    setup = _mk_setup({})                          # default: note 60 -> 261.63 Hz
+    g = {"row": "F5", "axis": "bf", "value": 64.0}
+    rec = {"measures": {"f0_bf": 440.0}}            # wrong patch would show this
+    assert not _sane(g, rec, setup)
+
+
+def test_sane_irr_axis_expects_neutral_bf():
+    from param_survey import _sane
+    setup = _mk_setup({"f0_of": lambda v, note: 261.63 * 2 ** ((v - 64) / 12.0)})
+    g = {"row": "F1", "axis": "irr", "value": 12.0}   # BF base stays neutral
+    rec = {"measures": {"f0_bf": 261.0}}
+    assert _sane(g, rec, setup)
+
+
 def test_flatten_overrides():
     from param_survey import _flatten_overrides
     ov = {"Filter1CutOff": (0.51, "440 Hz"), "Filter1Reso": 0.25}

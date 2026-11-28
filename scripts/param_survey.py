@@ -501,14 +501,20 @@ def _register_session1() -> None:
         irr_apply=lambda cp: {"Osc1CoarsePitch": float(cp)},
         verify=lambda cp: [("Osc1CoarsePitch", float(cp))],
         convert=lambda raw: 24.0 + (int(raw) - 64),      # shipped: cp = 24 + semi
-        estimator=_est_semi)
+        estimator=_est_semi,
+        # the sweep MOVES the oscillator: expected f0 shifts with the value
+        capture_cfg={"f0_of": lambda v, note: 440.0 * 2 ** ((note - 69) / 12.0)
+                     * 2 ** ((v - 64) / 12.0)})
 
     SETUPS["F2"] = RowSetup(
         bf_sdata=lambda raw: _f_isolation({3: int(raw)}),
         irr_apply=lambda v: {"Osc1FinePitch": float(v)},
         verify=lambda v: [("Osc1FinePitch", float(v))],
         convert=qm.fine_pitch_norm,
-        estimator=_est_cents)
+        estimator=_est_cents,
+        # detune shifts f0 by the calibrated 1.6 cent per raw step
+        capture_cfg={"f0_of": lambda v, note: 440.0 * 2 ** ((note - 69) / 12.0)
+                     * 2 ** (1.6 * (v - 64) / 1200.0)})
 
     SETUPS["F3"] = RowSetup(
         # resonance at self-osc level: the filter rings at cutoff (calib 200-205)
@@ -871,19 +877,28 @@ def _record_condition(c: dict, row, setup: RowSetup,
     return rec
 
 
-def _sane(rec: dict, setup: RowSetup) -> bool:
-    """Per-take sanity: every logged f0 measure must sit within tolerance of
-    its note (a wrong patch in a buffer shows up immediately); rows that
-    disable f0 (cfg f0_expected=0, e.g. spectral-peak rows) fall back to an
-    RMS liveliness check."""
+def _sane(g: dict, rec: dict, setup: RowSetup) -> bool:
+    """Per-take sanity gate. The Blofeld fundamental must sit within tolerance
+    of its EXPECTED pitch: the note for rows that do not shift pitch, or the
+    setup-declared shift (cfg['f0_of'](value, note)) for pitch rows like F1/F2
+    (their whole point is that the oscillator moves). For irr-axis groups the
+    Blofeld program stays neutral -> note pitch. Rows that disable f0
+    (cfg f0_expected=0, spectral-peak rows) fall back to an RMS liveliness
+    check. A wrong patch in a buffer shows up here immediately."""
     measures = rec["measures"]
+    cfg = setup.capture_cfg
     f0_keys = [k for k in measures if k.startswith("f0_bf")]
     if f0_keys:
         for k in f0_keys:
             note = int(k[5:].rsplit("_", 1)[-1]) if "_" in k[5:] \
-                else int(setup.capture_cfg.get("note", 60))
-            expected = setup.capture_cfg.get("f0_expected") or \
-                440.0 * 2 ** ((note - 69) / 12.0)
+                else int(cfg.get("note", 60))
+            note_hz = 440.0 * 2 ** ((note - 69) / 12.0)
+            if g["axis"] == "irr":
+                expected = note_hz                 # BF base is the neutral program
+            elif "f0_of" in cfg:
+                expected = cfg["f0_of"](float(g["value"]), note)
+            else:
+                expected = cfg.get("f0_expected") or note_hz
             if not sanity_ok(measures[k], float(expected)):
                 return False
         return True
@@ -937,36 +952,51 @@ def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
     note_port = NotePort(_device_tool.PORT)
     quiet_queue: list[dict] = []
     unverified_streak = 0
+    # Group pending conditions by (row, axis, value): ONE device setup per
+    # group with all pending takes inside. Takes are flattened in the plan;
+    # a setup per plan entry would double QUIR load (DTD pressure) and runtime.
+    groups: dict[tuple[str, str, float], dict] = {}
+    for c in todo:
+        key = (c["row"], c["axis"], c["value"])
+        g = groups.setdefault(key, {"row": c["row"], "axis": c["axis"],
+                                    "value": c["value"], "takes": set(),
+                                    "spot": False})
+        g["takes"].add(int(c["take"]))
+        g["spot"] = g["spot"] or bool(c.get("spot"))
     try:
-        for c in todo:
-            row = ROWS[c["row"]]
-            setup = SETUPS[c["row"]]
+        for g in groups.values():
+            row = ROWS[g["row"]]
+            setup = SETUPS[g["row"]]
             # --- Blofeld: verified load (device-normalized SDATA is the truth)
-            raw = int(c["value"]) if c["axis"] == "bf" else int(row.neutral_bf)
+            raw = int(g["value"]) if g["axis"] == "bf" else int(row.neutral_bf)
             sdata = setup.bf_sdata(raw)
             actual = M.load_sndd_actual(bl, sdata)
             if actual is None:
-                print(f"  WARN {c['row']}: no Blofeld readback", flush=True)
+                print(f"  WARN {g['row']}: no Blofeld readback", flush=True)
             # --- Iridium: init, wait, converter base, condition, verify
             irr.cmd("init-patch", wait=1.2, timeout=1.5)
             time.sleep(1.0)
-            base_ov = None
             try:
                 from profile_todo_measure import overrides_for
                 base_ov = _flatten_overrides(
                     overrides_for(actual if actual is not None else sdata))
                 irr.set_many(sorted(base_ov.items()))
             except Exception as exc:
-                print(f"  WARN {c['row']}: base apply: {exc}", flush=True)
-            norm = float(c["value"]) if c["axis"] == "irr" else (
+                print(f"  WARN {g['row']}: base apply: {exc}", flush=True)
+            norm = float(g["value"]) if g["axis"] == "irr" else (
                 float(setup.convert(raw)) if setup.convert else float(raw) / 127.0)
             irr.set_many(sorted(setup.irr_apply(norm).items()))
             targets = setup.verify(norm)
             verified = _verify_irr(irr, targets)
             if not verified:
                 unverified_streak += 1
-                print(f"  UNVERIFIED {c['row']} {c['axis']}={c['value']} "
-                      f"(streak {unverified_streak})", flush=True)
+                try:
+                    got = {name: irr.get(name) for name, _ in targets}
+                except Exception:
+                    got = {}
+                print(f"  UNVERIFIED {g['row']} {g['axis']}={g['value']} "
+                      f"(streak {unverified_streak}): want {targets}, got {got}",
+                      flush=True)
                 if unverified_streak >= 3:
                     print("3 consecutive unverified conditions - 'No free DTD'? "
                           "Power-cycle the Iridium, then rerun; the log resumes.")
@@ -978,12 +1008,10 @@ def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
                 apply_fx(irr, {"kind": "fx1" if setup.fx == "fx1"
                                else "fx2" if setup.fx == "fx2" else "dry"})
             except Exception as exc:
-                print(f"  WARN {c['row']}: apply_fx: {exc}", flush=True)
+                print(f"  WARN {g['row']}: apply_fx: {exc}", flush=True)
             cfg = setup.capture_cfg
             notes = list(cfg.get("notes", [cfg.get("note", 60)]))
-            for take in range(1, row.takes + 1):
-                if (c["row"], c["axis"], c["value"], take) in done and not c.get("spot"):
-                    continue
+            for take in sorted(g["takes"]):
                 _apply_hygiene(bl, note_port, skip_ir_cc7=_skip_ir_cc7(row))
                 captures: dict[int, np.ndarray] = {}
                 for note in notes:
@@ -992,26 +1020,28 @@ def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
                         vel=int(cfg.get("vel", 100)),
                         dur=float(cfg.get("dur", 2.0)),
                         pre=float(cfg.get("pre", 0.35)))
-                rec = _record_condition(c, row, setup, captures, M.SR)
+                cond = dict(g)
+                cond["take"] = take
+                rec = _record_condition(cond, row, setup, captures, M.SR)
                 irr_lvls = [v for k, v in rec["measures"].items()
                             if k.startswith("irr_db")]
                 irr_lvl = min(irr_lvls) if irr_lvls else None
                 if row.quiet and irr_lvl is not None and needs_quiet(irr_lvl, floor_db):
-                    quiet_queue.append({"cond": c, "setup": setup, "notes": notes,
+                    quiet_queue.append({"cond": cond, "setup": setup, "notes": notes,
                                         "vel": int(cfg.get("vel", 100)),
                                         "dur": float(cfg.get("dur", 2.0)),
                                         "pre": float(cfg.get("pre", 0.35))})
-                    print(f"  QUEUED(quiet) {c['row']} {c['axis']}={c['value']} "
+                    print(f"  QUEUED(quiet) {g['row']} {g['axis']}={g['value']} "
                           f"take {take} (irr {irr_lvl:.1f} dB vs floor {floor_db:.1f})",
                           flush=True)
                     break
-                if not loggable(verified, _sane(rec, setup)):
-                    print(f"  RETRY {c['row']} {c['axis']}={c['value']} take {take} "
+                if not loggable(verified, _sane(g, rec, setup)):
+                    print(f"  RETRY {g['row']} {g['axis']}={g['value']} take {take} "
                           f"(sanity failed: {rec['measures']})", flush=True)
                     continue
                 append_record(log, rec)
                 done.add((rec["row"], rec["axis"], rec["value"], rec["take"]))
-                print(f"  ok {c['row']} {c['axis']}={c['value']} take {take} "
+                print(f"  ok {g['row']} {g['axis']}={g['value']} take {take} "
                       f"{rec['measures']}", flush=True)
     finally:
         note_port.close()
