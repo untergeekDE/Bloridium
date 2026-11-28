@@ -98,3 +98,31 @@ Session-2 rig/estimator lessons:
   a 10-15 s full discharge recovers it (twice confirmed).
 - Without saved raw audio, estimator debugging means re-measuring. All
   remaining rows get keep_raw.
+
+## Session 3 — level & velocity rows (2026-11-28)
+
+`recordings/param_survey/session3.jsonl` (94 conditions after two fixes: L1 byte
+63 = Osc 2 Level — the SDATA layout interleaves level/balance, 62 is O1 Balance;
+RingmodOsc1ToOsc2 is the real pid name — 'RingmodOsc12' was a MAPPING-MASTER
+shorthand that find-pid does not know). Level verdicts are computed on
+per-device MEDIAN-NORMALIZED curves: the rig has a **~9 dB input-gain offset**
+between the Blofeld (Scarlett In 3/4) and Iridium (In 5/6) channels — measured
+directly on an identical program (−24.6 vs −33.6 dBFS). Absolute dB across
+devices is meaningless; depth measures are gain-independent and stay absolute.
+
+| Row | Verdict | Evidence (normalized where noted) | Action |
+|---|---|---|---|
+| L1 Osc levels | 📏 curve (marginal) | after normalization worst **1.7 dB** at raw 96 — the norm() level mapping is close | none urgent |
+| L2 MainVolume | 📏 **curve** | normalized: raw 32 −6 dB (bf) vs −12 dB (irr), raw 127 +6 vs +12 — the IR MainVolume scale is ~**2× compressive** vs norm() | anchor curve |
+| L3 RingMod | 📏 **curve** | depth slope: raw 127 +12 dB (bf) vs +6 dB (irr) — the IR ringmod amount grows at **half** the Blofeld slope | anchor curve |
+| L4 Drive | ❗ amount-scale broken | bf THD −92→−17→−14 dB (raw 0→32→127, healthy); **irr THD constant −28.5 dB for every DriveAmount 0.25–1.0** — the verified param does not scale the distortion (on/off only) | mapping fix: check what DriveAmount actually drives on OS 4.1.0b2 |
+| L5 AmpVelo | ⚠️ artifact-suspect | velocity curves per gain measured, but raw 0 shows v20 loudest/v127 −60 dB on BOTH devices — capture artifact suspected (velocity-order/tail) | re-measure with keep_raw + randomized velocity order |
+| L6 FilterVelo | ⚠️ artifact-suspect | centroids vary with VELOCITY (1325→681 Hz bf) but are IDENTICAL across the FilterNVeloAmount sweep on both devices — the param shows no effect in this isolation context | re-check param context; keep_raw follow-up |
+
+Session-3 rig lessons:
+- SDATA mixer bytes are level/balance INTERLEAVED (61 O1-Lvl, 62 O1-Bal,
+  63 O2-Lvl, 64 O2-Bal, 65 O3-Lvl, 66 O3-Bal).
+- qpid names must come from the qpat template/refs, never from doc shorthand
+  ('RingmodOsc12' vs the real RingModOsc1ToOsc2).
+- Input-gain offset ~9 dB between the two devices' audio paths — level rows
+  normalize per device; future rigs should match input gains first.
