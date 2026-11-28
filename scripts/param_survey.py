@@ -323,6 +323,13 @@ def evaluate_row(quantity: str, bf_pts, irr_pts,
         pairs = [(bv, float(bm), float(im))
                  for (bv, bm), (_, im) in zip(bf_pts, irr_pts)]
 
+    # drop nan pairs (fast stages measured sub-frame, etc.) - they must not
+    # poison the monotonicity or band verdicts (session-2 evidence)
+    pairs = [(v, m, mi) for v, m, mi in pairs
+             if m == m and mi == mi]
+    if len(pairs) < 2:
+        return "na", {"reason": "all-nan pairs"}
+
     # monotonicity: opposite directions between neighbours -> broken.
     # A deadband of 2 % of each device's span absorbs noise dips (F5 evidence:
     # 36.63 -> 36.61 dB was noise, not a real sign flip).

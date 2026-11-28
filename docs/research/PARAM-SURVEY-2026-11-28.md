@@ -41,9 +41,7 @@ power-cycle; the ground-loop floor is not a constant — re-measure it at the
 start of every session (2 s of silence) and do not trust a stale probe value
 for level verdicts.
 
-## Session 1## Session 1 — pitch & filter rows (2026-11-28)
-
-`recordings/param_survey/session1.jsonl` (170 planned conditions; seeds + fresh
+## Session 1## Session 1 — pitch & filter rows (2026-11-28)`recordings/param_survey/session1.jsonl` (170 planned conditions; seeds + fresh
 measurements after two runner fixes: verify tolerance 5e-3 for the 3-decimal
 QUIR readback; pitch-row sanity via `f0_of`). Two rig incidents, see §Session 0
 (enumerated-but-silent Iridium; both were the readback-tolerance bug, not DTD).
@@ -68,3 +66,35 @@ Runner/estimator lessons (folded into the fixes, see commits):
 - Monotonicity verdicts need a 2 %-of-span deadband (0.02 dB noise dips are
   not sign flips).
 
+
+## Session 2 — time rows (2026-11-28)
+
+`recordings/param_survey/session2.jsonl`. Three runs: (1) sustain-0 programs
+died before the capture window; (2) fast DTD exhaustion; (3) full row-wise pass
+after the pre-roll/note-off fixes. Honest mixed outcome — the anchor-dense
+rows carry real curves; four estimator designs need raw-audio debugging
+(keep_raw was NOT saved this session — that decision is reverted for all
+remaining/follow-up measurements).
+
+| Row | Verdict | Evidence | Action |
+|---|---|---|---|
+| T1 Attack / T2 Decay / T4 FilterEnv | ⚠️ estimator-open | measures implausible (T1 non-monotone 3.34→2.98 s; T2 all-nan bf) — the pk−20 dB window estimator does not fit the sustain-plateau program shape | save npy, debug offline, re-measure |
+| T3 Release | 📏 **curve** (partial) | raw 32/64: bf 0.298/0.836 s vs irr 0.127/0.460 s — **IR release ~2× too fast** (ratio 0.43); raw 0 sub-frame (nan), raw 96/127 −60 dB target unreached in 4.5 s | anchor curve (release still norm() in the converter); lengthen tail for raw ≥ 96 |
+| T5 Glide | ✅ **confirmed** (seed-based) | equal-time anchors match EXACTLY (bf=irr: 0.155/0.592/1.013/2.117 s at raw 50/64/70/85); fresh spot points underestimate (C5-onset anchor needs plateau logic) | none; t1-plateau fix for future fresh runs |
+| T6 LFO Speed | 📏 **curve** (seed-based = complete A7 curve) | raw 20-80: bf 0.45-30.65 Hz vs irr 0.11-16.32 Hz — IR **2-4× too slow** (the known finding, now the anchor table) | implement the Hz bridge (fix session) |
+| T7 LFO Fade | ⚠️ estimator-open | 0.300 s constant = the estimator returns the first window, not a 50 % crossing | debug offline with saved audio |
+| T8 Clocked LFO | ⚠️ estimator-open (partial data) | non-monotone at raw 106; rates measured but unstable | re-check with keep_raw |
+| T9 Delay time | ⚠️ setup-open | bf echo spacing CONSTANT 0.054 s across raw 32-127 — byte 149 (p4 free time) does not change the BF delay; either wrong param slot or clocked-sync default | investigate the BF delay param layout |
+
+Session-2 rig/estimator lessons:
+- M.capture's 0.35 s pre-roll hides envelope peaks for fast stages —
+  envelope rows need pre ≈ 0.05 (the v5 onset-protocol lesson, now in the
+  runner).
+- audio.record start latency (0.1-0.3 s) shifts threaded note-offs —
+  known-instant anchors must be combined with plateau detection
+  (`_plateau_noteoff_idx`).
+- QUIR readback is 3-decimal; verify tolerance 5e-3.
+- After a DTD freeze, short power-cycles often leave the USB shell dead;
+  a 10-15 s full discharge recovers it (twice confirmed).
+- Without saved raw audio, estimator debugging means re-measuring. All
+  remaining rows get keep_raw.
