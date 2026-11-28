@@ -256,6 +256,30 @@ def test_f7_writes_and_verifies_spread():
     assert ("Osc1WaveformSpread", 0.75) in SETUPS["F7"].verify(0.75)
 
 
+def test_l5_mirrors_shipped_converter():
+    setup = SETUPS["L5"]
+    norm64 = setup.convert(64)
+    apply = setup.irr_apply(norm64)
+    assert abs(apply["AmpVeloAmount"] - 64 / 127) < 1e-9      # no double norm!
+    assert abs(apply["MatrixAmount1"] - (0.5 + 0.5 * 64 / 127)) < 1e-9
+    assert ("MatrixAmount1", apply["MatrixAmount1"]) in setup.verify(norm64)
+    zero = setup.irr_apply(0.0)
+    assert zero["MatrixOnOff1"] == 0.0
+
+
+def test_l_builders_place_the_parameter_byte():
+    cases = [("L1", 62, 96), ("L2", 121, 64), ("L3", 71, 96),
+             ("L4", 81, 96), ("L5", 122, 64), ("L6", 88, 96)]
+    for rid, idx, val in cases:
+        assert SETUPS[rid].bf_sdata(val)[idx] == val, rid
+
+
+def test_l4_verify_matches_fx_drive_context():
+    v96 = SETUPS["L4"].convert(96)
+    assert ("FX1Type", 8.0) in SETUPS["L4"].verify(v96)
+    assert ("FX1Type", 0.0) in SETUPS["L4"].verify(0.0)       # no drive -> FX off
+
+
 def test_f2_f3_seeds_carry_provenance():
     assert len(SEEDS["F2"]) == 4
     assert all(r["provenance"].startswith("doc:") for r in SEEDS["F2"])

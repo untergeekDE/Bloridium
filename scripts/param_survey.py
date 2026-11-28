@@ -841,6 +841,145 @@ def _est_echo(bf_x, irr_x) -> dict:
 
     return {"bf": sp(bf_x), "irr": sp(irr_x)}
 
+# ---- Session 3 setups: L rows (levels & velocity) ---------------------------
+
+VELO_SWEEP = (20, 40, 60, 80, 100, 127)
+
+
+def _capture_vel_sweep(bl, port, cfg):
+    """One short capture per velocity; keys are the VELOCITIES (not notes).
+    Rows using this set f0_expected=0 (the suffix would be misread as a note
+    by the sanity gate) and rely on the RMS fallback."""
+    import time
+    from bloridium import audio
+    note = int(cfg.get("note", 60))
+    captures = {}
+    for vel in VELO_SWEEP:
+        _apply_hygiene(bl, port, skip_ir_cc7=False)
+        bl.note_on(note=note, velocity=int(vel))
+        port.note_on(note=note, velocity=int(vel))
+        time.sleep(0.15)
+        d = audio.record(duration=float(cfg.get("dur", 0.9)), channels=None)
+        bl.note_off(note=note)
+        port.note_off(note=note)
+        time.sleep(0.15)
+        captures[int(vel)] = d
+    return captures
+
+
+def _est_rms_db(bf_x, irr_x) -> dict:
+    return {"bf": _rms_db(bf_x), "irr": _rms_db(irr_x)}
+
+
+def _est_thd(bf_x, irr_x) -> dict:
+    import _measure as M
+
+    def thd(x):
+        v = M.thd_db(np.asarray(x, dtype=np.float64), NOTE_HZ, sr=M.SR)
+        return float(v) if v == v else float("nan")     # nan passes through
+
+    return {"bf": thd(bf_x), "irr": thd(irr_x)}
+
+
+def _est_ringmod_db(bf_x, irr_x) -> dict:
+    """Ringmod sum tone at f2+f1 (osc2 one octave up: 3*f0) - no other
+    content sits there, so its level IS the ringmod amount."""
+    import _measure as M
+    sr = _sr()
+    f = 3.0 * NOTE_HZ
+    return {"bf": M.band_level_db(bf_x, f - 40.0, f + 40.0, sr),
+            "irr": M.band_level_db(irr_x, f - 40.0, f + 40.0, sr)}
+
+
+def _est_centroid1(bf_x, irr_x) -> dict:
+    return {"bf": _est_centroid(bf_x, irr_x)["bf"],
+            "irr": _est_centroid(bf_x, irr_x)["irr"]}
+
+
+def _register_session3() -> None:
+    from bloridium import qpat_map as qm
+
+    # L1: osc 2 level swept against a fixed osc 1 reference (both sines)
+    SETUPS["L1"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({24: 4, 61: 96, 62: int(v)}),
+        irr_apply=lambda v: {"Osc2Vol": float(v)},
+        verify=lambda v: [("Osc2Vol", float(v))],
+        convert=qm.norm,
+        estimator=_est_rms_db,
+        capture_cfg={"dur": 2.0})
+
+    SETUPS["L2"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({121: int(v)}),
+        irr_apply=lambda v: {"MainVolume": float(v)},
+        verify=lambda v: [("MainVolume", float(v))],
+        convert=qm.norm,
+        estimator=_est_rms_db,
+        capture_cfg={"dur": 2.0})
+
+    # L3: osc2 one octave up -> the ringmod sum tone at 3*f0 is unambiguous
+    SETUPS["L3"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({17: 76, 24: 4, 71: int(v), 72: 64}),
+        irr_apply=lambda v: {"RingmodOsc12": float(v)},
+        verify=lambda v: [("RingmodOsc12", float(v))],
+        convert=qm.norm,
+        estimator=_est_ringmod_db,
+        capture_cfg={"dur": 2.0})
+
+    # L4: 12 dB LP + drive (the 24dB sat. LP route skips FX1 Drive by design)
+    SETUPS["L4"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({77: 1, 81: int(v)}),
+        irr_apply=lambda v: ({"FX1Type": 8.0, "DriveAmount": float(v),
+                              "DriveDryWet": 1.0} if v > 0 else {"FX1Type": 0.0}),
+        verify=lambda v: ([("FX1Type", 8.0), ("DriveAmount", float(v)),
+                          ("DriveDryWet", 1.0)] if v > 0 else [("FX1Type", 0.0)]),
+        convert=qm.norm,
+        estimator=_est_thd,
+        capture_cfg={"dur": 2.0})
+
+    # L5/L6: velocity sweep per condition (suffixed measures; RMS sanity).
+    # L5 mirrors the SHIPPED converter exactly: AmpVeloAmount = norm(raw) AND
+    # a matrix slot Velocity->Volume with 0.5+0.5*norm (qpat_map lines 749-755,
+    # 992-1001) - the survey measures the converter as shipped.
+    def _l5_irr(v):
+        # v IS the converted norm already (runner contract) - never re-norm
+        d = {"AmpVeloAmount": float(v)}
+        if v > 0:
+            d.update({"MatrixSrc1": qm.MATRIX_SRC["Velocity"],
+                      "MatrixDst1": qm.MATRIX_DST["Volume"],
+                      "MatrixAmount1": 0.5 + 0.5 * float(v),
+                      "MatrixOnOff1": 1.0})
+        else:
+            d.update({"MatrixOnOff1": 0.0})
+        return d
+
+    def _l5_verify(v):
+        targets = [("AmpVeloAmount", float(v))]
+        if v > 0:
+            targets += [("MatrixAmount1", 0.5 + 0.5 * float(v)),
+                        ("MatrixOnOff1", 1.0)]
+        else:
+            targets += [("MatrixOnOff1", 0.0)]
+        return targets
+
+    SETUPS["L5"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({122: int(v)}),
+        irr_apply=_l5_irr,
+        verify=_l5_verify,
+        convert=qm.norm,
+        estimator=_est_rms_db,
+        capture_cfg={"dur": 0.9, "f0_expected": 0},
+        capture_fn=_capture_vel_sweep)
+
+    SETUPS["L6"] = RowSetup(
+        bf_sdata=lambda v: _f_isolation({8: 2, 78: 64, 88: int(v)}),
+        irr_apply=lambda v: {"Filter1VeloAmount": float(v)},
+        verify=lambda v: [("Filter1VeloAmount", float(v))],
+        convert=qm.norm,
+        estimator=_est_centroid1,
+        capture_cfg={"dur": 0.9, "f0_expected": 0},
+        capture_fn=_capture_vel_sweep)
+
+
 def _register_session1() -> None:
     from bloridium import qpat_map as qm
 
@@ -1559,6 +1698,7 @@ def main(argv: list[str] | None = None) -> int:
 # sessions 2-4 will register theirs the same way)
 _register_session1()
 _register_session2()
+_register_session3()
 
 
 if __name__ == "__main__":
