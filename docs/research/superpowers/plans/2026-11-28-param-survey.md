@@ -235,6 +235,7 @@ def test_plan_minus_log_is_remaining_work():
     assert len(left) == len(plan) - 2
 ```
 
+```python
 def test_loggable_gate():
     assert loggable(verified=True, sane=True)
     assert not loggable(verified=False, sane=True)   # dead row must not be logged

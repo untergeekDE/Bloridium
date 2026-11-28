@@ -14,7 +14,7 @@ for p in (REPO, REPO / "scripts"):
 
 from param_survey import (  # noqa: E402
     ROWS, SEEDS, SESSIONS, append_record, evaluate_row, hygiene_ccs,
-    load_log, needs_quiet, sanity_ok, seed_log,
+    load_log, loggable, needs_quiet, sanity_ok, seed_log, session_plan,
 )
 
 
@@ -119,3 +119,48 @@ def test_hygiene_and_quiet_and_sanity():
     assert (5, 7, 127) not in hygiene_ccs(skip_ir_cc7=True)
     assert needs_quiet(-65.0, -58.0) and not needs_quiet(-40.0, -58.0)
     assert sanity_ok(261.9, 261.63) and not sanity_ok(300.0, 261.63)
+
+
+# ---- Task 4: session plan + verify gates ---------------------------------
+
+def test_session_plan_pure_and_complete():
+    plan = session_plan(1)
+    assert {c["row"] for c in plan} == set(SESSIONS[1])
+    assert all(c["axis"] in ("bf", "irr") and c["take"] in (1, 2) for c in plan)
+    assert all(c["value"] in ROWS[c["row"]].bf_sweep
+               for c in plan if c["axis"] == "bf" and not c.get("spot"))
+    # spot rows carry exactly 3 fresh conditions, marked, on the bf axis
+    for rid in ("F2", "F3"):
+        spots = [c for c in plan if c["row"] == rid and c.get("spot")]
+        assert len(spots) == 3 and all(c["axis"] == "bf" for c in spots)
+
+
+def test_session_plan_skips_stretch_unless_requested():
+    assert {c["row"] for c in session_plan(4)} == set(SESSIONS[4]) - {"L9", "L10"}
+    assert {c["row"] for c in session_plan(4, include_stretch=True)} == set(SESSIONS[4])
+
+
+def test_session_plan_irr_axis_for_identity_rows():
+    plan = session_plan(2)
+    # T1 has irr_sweep=None -> identity 3-point spot-check on the irr axis
+    t1_irr = [c for c in plan if c["row"] == "T1" and c["axis"] == "irr"]
+    assert len(t1_irr) == 3 * ROWS["T1"].takes
+    assert all(c["value"] in (0.25, 0.5, 0.75) for c in t1_irr)
+
+
+def test_plan_minus_log_is_remaining_work():
+    plan = session_plan(1)
+    done = {("F2", "bf", 32.0, 1), ("F2", "bf", 32.0, 2)}
+    left = [c for c in plan if (c["row"], c["axis"], c["value"], c["take"]) not in done]
+    assert len(left) == len(plan) - 2
+
+
+def test_loggable_gate():
+    assert loggable(verified=True, sane=True)
+    assert not loggable(verified=False, sane=True)   # dead row must not be logged
+    assert not loggable(verified=True, sane=False)
+
+
+def test_quiet_values_flagged():
+    assert needs_quiet(-70.0, -58.0)
+    assert evaluate_row("level", [(0.0, -70.0)], [(0.0, -70.0)])[0] == "na"

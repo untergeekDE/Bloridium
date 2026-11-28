@@ -408,3 +408,441 @@ def sanity_ok(f0_measured: float, f0_expected: float, tol: float = 0.03) -> bool
     if f0_expected <= 0:
         return False
     return abs(f0_measured / f0_expected - 1.0) <= tol
+
+
+# ---- session runner (Task 4) ----------------------------------------------
+
+NOTE_HZ = 261.63          # C4, note 60
+SPOT_POINTS: dict[str, tuple[int, ...]] = {
+    "F2": (32, 64, 96), "F3": (32, 64, 112),
+    "T5": (40, 64, 85), "M1": (64, 90, 127),
+}
+IDENTITY_IRR_POINTS = (0.25, 0.5, 0.75)
+
+
+@dataclass
+class RowSetup:
+    """Per-row measurement definition, filled by the session tasks."""
+
+    bf_sdata: Callable[[int], bytes]              # raw -> SDATA (init A066 + overrides)
+    irr_apply: Callable[[float], dict[str, float]]  # norm -> set-param dict (both axes)
+    verify: Callable[[float], list[tuple[str, float]]]  # readback targets at one norm
+    estimator: Callable[[np.ndarray, np.ndarray], dict[str, float]]
+    convert: Callable[[int], float] | None = None   # shipped converter raw -> norm
+    capture_cfg: dict = None                        # note(s)/vel/dur/pre/f0_expected
+    fx: str = "dry"                                 # dry | fx1 | fx2 policy
+
+    def __post_init__(self):
+        if self.capture_cfg is None:
+            self.capture_cfg = {}
+
+
+SETUPS: dict[str, RowSetup] = {}
+
+
+def session_plan(n: int, include_stretch: bool = False) -> list[dict]:
+    """Pure condition list for session n: row x axis x value x take.
+
+    Spot rows (F2/F3/T5/M1) carry their 3 fresh conditions as the take-1
+    bf conditions at SPOT_POINTS, marked spot=True - never separate keys, so
+    seeding and resume stay unambiguous. The runner re-measures a spot
+    condition whose only logged record is a seed.
+    """
+    plan: list[dict] = []
+    for rid in SESSIONS[n]:
+        row = ROWS[rid]
+        if row.stretch and not include_stretch:
+            continue
+        spot_vals = SPOT_POINTS.get(rid, ())
+        for v in row.bf_sweep:
+            for t in range(1, row.takes + 1):
+                c = {"row": rid, "axis": "bf", "value": float(v), "take": t}
+                if row.spot and t == 1 and v in spot_vals:
+                    c["spot"] = True
+                plan.append(c)
+        irr_vals = row.irr_sweep if row.irr_sweep is not None else IDENTITY_IRR_POINTS
+        for v in irr_vals:
+            for t in range(1, row.takes + 1):
+                plan.append({"row": rid, "axis": "irr", "value": float(v), "take": t})
+    return plan
+
+
+def loggable(verified: bool, sane: bool) -> bool:
+    """A condition enters the log only if its readback was verified AND the
+    take passed the sanity gate - a dead row must never be logged (A11)."""
+    return verified and sane
+
+
+def _fft_peak_hz(x, sr) -> float:
+    x = np.asarray(x, dtype=np.float64)
+    if len(x) < 1024:
+        return 0.0
+    X = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    f = np.fft.rfftfreq(len(x), 1 / sr)
+    return float(f[int(np.argmax(X))])
+
+
+def _rms_db(x) -> float:
+    x = np.asarray(x, dtype=np.float64)
+    return float(20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-12))
+
+
+class NotePort:
+    """Iridium-side notes/CC. Wraps the Iridium USB port by default and the
+    Launchpad DIN port during quiet runs (same channel, Part 1 = MIDI ch 6)."""
+
+    def __init__(self, port_name: str):
+        import mido
+        self.port_name = port_name
+        self._out = mido.open_output(port_name)
+
+    def cc(self, control: int, value: int, channel: int = IRIDIUM_CH) -> None:
+        import mido
+        self._out.send(mido.Message("control_change", control=control,
+                                    value=value, channel=channel))
+
+    def all_sounds_off(self, channel: int = IRIDIUM_CH) -> None:
+        self.cc(123, 0, channel)
+
+    # _measure.capture() calls this name:
+    silence_part = all_sounds_off
+
+    def note_on(self, note: int = 60, velocity: int = 100,
+                channel: int = IRIDIUM_CH) -> None:
+        import mido
+        self._out.send(mido.Message("note_on", note=note, velocity=velocity,
+                                    channel=channel))
+
+    def note_off(self, note: int = 60, channel: int = IRIDIUM_CH) -> None:
+        import mido
+        self._out.send(mido.Message("note_off", note=note, velocity=0,
+                                    channel=channel))
+
+    def close(self) -> None:
+        self._out.close()
+
+
+def _apply_hygiene(bl, note_port: NotePort, skip_ir_cc7: bool) -> None:
+    for ch, cc, val in hygiene_ccs(skip_ir_cc7=skip_ir_cc7):
+        if ch == BLOFELD_CH:
+            bl.control_change(cc, val, channel=ch)
+        else:
+            note_port.cc(cc, val, channel=ch)
+
+
+def _verify_irr(irr, targets: list[tuple[str, float]], retries: int = 3) -> bool:
+    """Readback of the parameter under test, with retries (QUIR flakiness)."""
+    import time
+    for _ in range(retries):
+        try:
+            if all(abs(irr.get(name) - float(exp)) < 1e-4 for name, exp in targets):
+                return True
+        except Exception:
+            pass
+        time.sleep(0.3)
+    return False
+
+
+def _find_launchpad_port() -> str | None:
+    import mido
+    for name in mido.get_output_names():
+        if "launchpad" in name.lower():
+            return name
+    return None
+
+
+def _mono(d, key: str) -> np.ndarray:
+    """Mean of the device's stereo channels from a full capture."""
+    from bloridium import audio
+    return np.mean(d[list(audio.CHANNELS[key]), :], axis=0)
+
+
+def _load_probe() -> dict:
+    p = LOG_DIR / "probe.json"
+    if p.exists():
+        import json as _json
+        return _json.loads(p.read_text())
+    return {}
+
+
+def _record_condition(c: dict, row, setup: RowSetup, d, sr,
+                       quiet: bool = False) -> dict:
+    """Estimate one capture of one condition; returns the log record."""
+    bf_x = _mono(d, "blofeld")
+    irr_x = _mono(d, "iridium")
+    cfg = setup.capture_cfg
+    notes = cfg.get("notes", [cfg.get("note", 60)])
+    measures: dict[str, float] = {}
+    f0_bf = f0_irr = 0.0
+    for note in notes:
+        suffix = "" if len(notes) == 1 else f"_{note}"
+        f0_exp = 440.0 * 2 ** ((note - 69) / 12.0)
+        m = setup.estimator(bf_x, irr_x)
+        for k, v in m.items():
+            measures[f"{k}{suffix}"] = v
+        f0_bf = _fft_peak_hz(bf_x, sr)
+        f0_irr = _fft_peak_hz(irr_x, sr)
+        expected = cfg.get("f0_expected", f0_exp if len(notes) == 1 else None)
+        if expected is not None:
+            measures[f"f0_bf{suffix}"] = f0_bf
+            measures[f"f0_irr{suffix}"] = f0_irr
+    rec = {"row": c["row"], "axis": c["axis"], "value": float(c["value"]),
+           "take": int(c["take"]), "spot": bool(c.get("spot", False)),
+           "quiet": quiet, "verified": True, "measures": measures}
+    return rec
+
+
+def run_session(n: int, rows: list[str] | None = None, log: Path | None = None,
+                include_stretch: bool = False) -> int:
+    """Run the remaining conditions of session n (resume from the log).
+
+    Flow per condition (CALIBRATE.md section 1): Blofeld verified load ->
+    Iridium init-patch (>=1 s) -> converter base apply -> condition apply ->
+    readback-verified -> FX state -> hygiene (row-aware) -> capture per take
+    -> sanity gate -> estimator -> log. DTD guard: 3 consecutive unverified
+    conditions abort with exit code 2 (power-cycle, rerun resumes).
+    """
+    import time
+    from bloridium import audio, midi
+    import _device_tool
+    import _measure as M
+
+    log = Path(log) if log is not None else LOG_DIR / f"session{n}.jsonl"
+    row_ids = list(rows) if rows else SESSIONS[n]
+    plan = [c for c in session_plan(n, include_stretch) if c["row"] in set(row_ids)]
+    import json as _json
+    records = []
+    if log.exists():
+        records = [_json.loads(line) for line in log.read_text().splitlines()
+                   if line.strip()]
+    done = {(r["row"], r["axis"], float(r["value"]), int(r["take"]))
+            for r in records}
+    seeded = {(r["row"], r["axis"], float(r["value"]), int(r["take"]))
+              for r in records if r.get("provenance")}
+    # spot conditions are always measured fresh: a condition whose only
+    # logged record is a seed is re-measured (seed record stays as provenance)
+    todo = [c for c in plan
+            if (c["row"], c["axis"], c["value"], c["take"]) not in done
+            or (c.get("spot")
+                and (c["row"], c["axis"], c["value"], c["take"]) in seeded)]
+    print(f"session {n}: {len(plan)} conditions, {len(done & {(c['row'], c['axis'], c['value'], c['take']) for c in plan})} already logged, {len(todo)} to measure")
+    if not todo:
+        return 0
+    missing = sorted({c["row"] for c in todo} - set(SETUPS))
+    if missing:
+        raise SystemExit(f"no RowSetup for: {', '.join(missing)}")
+
+    probe = _load_probe()
+    floor_db = float(probe.get("noise_floor_db", -58.0))
+    bl = midi.connect("blofeld")
+    irr = _device_tool.Iridium()
+    note_port = NotePort(_device_tool.PORT)
+    quiet_queue: list[dict] = []
+    unverified_streak = 0
+    try:
+        for c in todo:
+            row = ROWS[c["row"]]
+            setup = SETUPS[c["row"]]
+            # --- Blofeld: verified load (device-normalized SDATA is the truth)
+            raw = int(c["value"]) if c["axis"] == "bf" else int(row.neutral_bf)
+            sdata = setup.bf_sdata(raw)
+            actual = M.load_sndd_actual(bl, sdata)
+            if actual is None:
+                print(f"  WARN {c['row']}: no Blofeld readback", flush=True)
+            # --- Iridium: init, wait, converter base, condition, verify
+            irr.cmd("init-patch", wait=1.2, timeout=1.5)
+            time.sleep(1.0)
+            base_ov = None
+            try:
+                from profile_todo_measure import overrides_for
+                base_ov = overrides_for(actual if actual is not None else sdata)
+                irr.set_many(sorted(base_ov.items()))
+            except Exception as exc:
+                print(f"  WARN {c['row']}: base apply: {exc}", flush=True)
+            norm = float(c["value"]) if c["axis"] == "irr" else (
+                float(setup.convert(raw)) if setup.convert else float(raw) / 127.0)
+            irr.set_many(sorted(setup.irr_apply(norm).items()))
+            targets = setup.verify(norm)
+            verified = _verify_irr(irr, targets)
+            if not verified:
+                unverified_streak += 1
+                print(f"  UNVERIFIED {c['row']} {c['axis']}={c['value']} "
+                      f"(streak {unverified_streak})", flush=True)
+                if unverified_streak >= 3:
+                    print("3 consecutive unverified conditions - 'No free DTD'? "
+                          "Power-cycle the Iridium, then rerun; the log resumes.")
+                    return 2
+                continue
+            unverified_streak = 0
+            try:
+                from profile_todo_measure import apply_fx
+                apply_fx(irr, {"kind": "fx1" if setup.fx == "fx1"
+                               else "fx2" if setup.fx == "fx2" else "dry"})
+            except Exception as exc:
+                print(f"  WARN {c['row']}: apply_fx: {exc}", flush=True)
+            cfg = setup.capture_cfg
+            notes = cfg.get("notes", [cfg.get("note", 60)])
+            for take in range(1, row.takes + 1):
+                if (c["row"], c["axis"], c["value"], take) in done and not c.get("spot"):
+                    continue
+                _apply_hygiene(bl, note_port, skip_ir_cc7=row.cc7_exception)
+                d = M.capture(bl, note_port, note=int(notes[0]),
+                              vel=int(cfg.get("vel", 100)),
+                              dur=float(cfg.get("dur", 2.0)),
+                              pre=float(cfg.get("pre", 0.35)))
+                rec = _record_condition(c, row, setup, d, M.SR)
+                irr_lvl = rec["measures"].get("irr_db")
+                if row.quiet and irr_lvl is not None and needs_quiet(irr_lvl, floor_db):
+                    quiet_queue.append({"cond": c, "setup": setup, "note": int(notes[0]),
+                                        "vel": int(cfg.get("vel", 100)),
+                                        "dur": float(cfg.get("dur", 2.0)),
+                                        "pre": float(cfg.get("pre", 0.35))})
+                    print(f"  QUEUED(quiet) {c['row']} {c['axis']}={c['value']} "
+                          f"take {take} (irr {irr_lvl:.1f} dB vs floor {floor_db:.1f})",
+                          flush=True)
+                    break
+                f0_exp = cfg.get("f0_expected")
+                if f0_exp is None:
+                    f0_exp = 440.0 * 2 ** ((int(notes[0]) - 69) / 12.0)
+                sane = sanity_ok(rec["measures"].get("f0_bf", 0.0), f0_exp) \
+                    if "f0_bf" in rec["measures"] else _rms_db(_mono(d, "blofeld")) > -70.0
+                if not loggable(verified, sane):
+                    print(f"  RETRY {c['row']} {c['axis']}={c['value']} take {take} "
+                          f"(sanity failed, f0={rec['measures'].get('f0_bf', 0):.1f} Hz)",
+                          flush=True)
+                    continue
+                append_record(log, rec)
+                done.add((rec["row"], rec["axis"], rec["value"], rec["take"]))
+                print(f"  ok {c['row']} {c['axis']}={c['value']} take {take} "
+                      f"{rec['measures']}", flush=True)
+    finally:
+        note_port.close()
+        irr.close()
+    if quiet_queue:
+        _quiet_pass(quiet_queue, bl, log, floor_db)
+    return 0
+
+
+def _quiet_pass(queued: list[dict], bl, log: Path, floor_db: float) -> None:
+    """Re-record queued floor-crossing conditions with the Iridium USB
+    unplugged (notes via Launchpad DIN). No readback here - every condition
+    was verified before unplugging. Points still below the floor are logged
+    with below_floor=True and become 'below floor, n/a' in the report."""
+    import time
+    import _measure as M
+
+    lp = _find_launchpad_port()
+    if lp is None:
+        print(f"quiet pass skipped: no Launchpad port found; {len(queued)} "
+              "conditions remain unlogged (connect the Launchpad and rerun)")
+        return
+    irr = None
+    try:
+        irr.close()
+    except Exception:
+        pass
+    input(f"\nQUIET PASS ({len(queued)} conditions): unplug the Iridium USB now, then press Enter...")
+    port = NotePort(lp)
+    try:
+        for item in queued:
+            c, setup = item["cond"], item["setup"]
+            _apply_hygiene(bl, port, skip_ir_cc7=ROWS[c["row"]].cc7_exception)
+            d = M.capture(bl, port, note=item["note"], vel=item["vel"],
+                          dur=item["dur"], pre=item["pre"])
+            rec = _record_condition(c, ROWS[c["row"]], setup, d, M.SR, quiet=True)
+            lvl = rec["measures"].get("irr_db")
+            rec["below_floor"] = bool(lvl is not None and needs_quiet(lvl, floor_db))
+            append_record(log, rec)
+            print(f"  ok(quiet) {c['row']} {c['axis']}={c['value']} "
+                  f"{rec['measures']}", flush=True)
+    finally:
+        port.close()
+    input("\nPlug the Iridium USB back in, wait for it to enumerate, then press Enter...")
+
+
+def report(session: int, log: Path | None = None) -> None:
+    """Per-row verdict lines: bands applied to the logged curves, provenance
+    shown (imported/spot/extend/fresh). Verdict bands are post-hoc
+    re-appliable to the recorded curves."""
+    log = Path(log) if log is not None else LOG_DIR / f"session{session}.jsonl"
+    if not log.exists():
+        print(f"no log at {log}")
+        return
+    import json as _json
+    records = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+    for rid in SESSIONS[session]:
+        row = ROWS[rid]
+        recs = [r for r in records if r["row"] == rid]
+        if not recs:
+            print(f"{rid}: no data")
+            continue
+        bf_pts = sorted({(float(r["value"]), r["measures"]["bf"])
+                         for r in recs if r["axis"] == "bf" and "bf" in r["measures"]})
+        irr_pts = sorted({(float(r["value"]), r["measures"]["irr"])
+                          for r in recs if r["axis"] == "irr" and "irr" in r["measures"]})
+        convert = SETUPS[rid].convert if rid in SETUPS else None
+        if len(bf_pts) >= 2 and (convert is not None or len(irr_pts) >= 2):
+            verdict, details = evaluate_row(row.quantity, bf_pts, irr_pts
+                                            if convert is None else irr_pts, convert)
+        else:
+            verdict, details = "pending", {"n_bf": len(bf_pts), "n_irr": len(irr_pts)}
+        prov = ",".join(row.reuse) if row.reuse else "fresh"
+        print(f"{rid} [{row.quantity}] {verdict} ({prov}) {details}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--list", action="store_true", help="print the row registry")
+    ap.add_argument("--plan", type=int, metavar="N", help="print session N conditions")
+    ap.add_argument("--seed", type=int, metavar="N", help="seed session N reuse rows into the log")
+    ap.add_argument("--run", type=int, metavar="N", help="run session N (hardware)")
+    ap.add_argument("--report", type=int, metavar="N", help="verdict lines for session N")
+    ap.add_argument("--row", action="append", metavar="ID", help="restrict to row ID(s)")
+    ap.add_argument("--include-stretch", action="store_true")
+    ap.add_argument("--log", type=Path, default=None)
+    ap.add_argument("--probe", action="store_true", help="session-0 rig probe (Task 5)")
+    args = ap.parse_args(argv)
+
+    if args.list:
+        for rid in SESSIONS[sorted(SESSIONS)[0]]:
+            pass
+        for n in sorted(SESSIONS):
+            for rid in SESSIONS[n]:
+                r = ROWS[rid]
+                tags = [t for t, on in (("spot", r.spot), ("quiet", r.quiet),
+                                        ("cc7x", r.cc7_exception),
+                                        ("stretch", r.stretch)) if on]
+                print(f"{rid:4} s{n} {r.quantity:9} {'/'.join(tags) or '-':12} "
+                      f"{r.title}")
+        return 0
+    if args.plan is not None:
+        plan = session_plan(args.plan, args.include_stretch)
+        if args.row:
+            plan = [c for c in plan if c["row"] in set(args.row)]
+        for c in plan:
+            mark = " spot" if c.get("spot") else ""
+            print(f"{c['row']:4} {c['axis']:3} {c['value']:7.3f} take {c['take']}{mark}")
+        print(f"{len(plan)} conditions")
+        return 0
+    if args.seed is not None:
+        rows = args.row or SESSIONS[args.seed]
+        log = args.log or LOG_DIR / f"session{args.seed}.jsonl"
+        n = seed_log(log, rows)
+        print(f"seeded {n} records into {log}")
+        return 0
+    if args.run is not None:
+        return run_session(args.run, rows=args.row, log=args.log,
+                           include_stretch=args.include_stretch)
+    if args.report is not None:
+        report(args.report, log=args.log)
+        return 0
+    if args.probe:
+        print("--probe is implemented in Task 5 (session 0)")
+        return 0
+    ap.print_help()
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
