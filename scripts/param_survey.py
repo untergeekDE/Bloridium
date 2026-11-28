@@ -78,15 +78,15 @@ ROWS: dict[str, Row] = {
     "F6": Row("F6", "Filter Keytrack -> FilterNKeytrack", 1, "pitch",
               (0, 32, 64, 96, 127), 0,
               notes="centroid at notes 48/60/72; delta Hz per octave"),
-    "F7": Row("F7", "Unisono Detune -> UnisonoDetune (+OscNWaveformSpread)", 1, "pitch",
+    "F7": Row("F7", "Unisono Detune -> UnisonoDetune (+OscNWaveformSpread)", 1, "mod_pitch",
               (0, 16, 32, 64, 96, 127), 0,
               irr_sweep=(0.10, 0.25, 0.50, 0.75, 1.00),
-              notes="TAINTED: 0.6.8 spread fix writes OscNWaveformSpread too - full fresh sweep, verify reads it; >=3 s takes"),
-    "F8": Row("F8", "Unisono Count -> UnisonoCount", 1, "pitch",
+              notes="TAINTED: 0.6.8 spread fix writes OscNWaveformSpread too - full fresh sweep, verify reads it; >=3 s takes; width compared RELATIVE (mod_pitch band)"),
+    "F8": Row("F8", "Unisono Count -> UnisonoCount", 1, "mod_pitch",
               (0, 16, 48, 112), 0,
               irr_sweep=(0.0, 1.0, 3.0, 7.0),
               reuse=("doc:TODO-MEASURE-2026-11-21",),
-              notes="raw = enum<<4 (0/1/3/7 = 1/2/4/8 voices, qpat_map.unison_count); irr axis = the UnisonoCount enum; readback authoritative, width at Detune 127 under 0.6.8"),
+              notes="raw = enum<<4 (0/1/3/7 = 1/2/4/8 voices, qpat_map.unison_count); irr axis = the UnisonoCount enum; width compared RELATIVE (mod_pitch band)"),
     # --- Session 2 - times ----------------------------------------------
     "T1": Row("T1", "AmpEnv Attack -> AmpEnvAttack", 2, "time",
               (0, 32, 64, 96, 127), 0,
@@ -451,33 +451,32 @@ def _f_isolation(extra: dict) -> bytes:
 
 
 def _est_hz(bf_x, irr_x) -> dict:
-    """Dominant spectral peak in Hz (cutoff rows F3/F4 - self-osc / peak)."""
+    """Dominant spectral peak in Hz (cutoff rows F3/F4 - self-osc / peak;
+    also F1: absolute pitch so the pitch band's cent ratio is meaningful)."""
     sr = _sr()
     return {"bf": _fft_peak_hz(bf_x, sr), "irr": _fft_peak_hz(irr_x, sr)}
 
 
-def _est_semi(bf_x, irr_x) -> dict:
-    """Peak in semitones relative to C4 (coarse row F1)."""
-    sr = _sr()
-    return {"bf": 12.0 * np.log2(max(_fft_peak_hz(bf_x, sr), 1e-6) / NOTE_HZ),
-            "irr": 12.0 * np.log2(max(_fft_peak_hz(irr_x, sr), 1e-6) / NOTE_HZ)}
-
-
-def _est_cents(bf_x, irr_x) -> dict:
-    """Heterodyne mean detune in cents (F2; window 60 ms - 2nd-harmonic lesson)."""
+def _est_pitch_hz(bf_x, irr_x) -> dict:
+    """Heterodyne mean pitch in Hz (F2 detune: absolute pitch, not the cent
+    offset - the pitch band compares pitch RATIOS and offsets break that)."""
     from calib_lfo_pitch import inst_pitch_semi
-    sr = _sr()
-    fb = inst_pitch_semi(np.asarray(bf_x, dtype=np.float64), f0=NOTE_HZ, win_ms=60.0)
-    fi = inst_pitch_semi(np.asarray(irr_x, dtype=np.float64), f0=NOTE_HZ, win_ms=60.0)
-    return {"bf": 100.0 * float(np.nanmean(fb)), "irr": 100.0 * float(np.nanmean(fi))}
+
+    def hz(x):
+        s = inst_pitch_semi(np.asarray(x, dtype=np.float64), f0=NOTE_HZ, win_ms=60.0)
+        return NOTE_HZ * 2 ** (float(np.nanmean(s)) / 12.0)
+
+    return {"bf": hz(bf_x), "irr": hz(irr_x)}
 
 
 def _est_reso_db(bf_x, irr_x) -> dict:
-    """Resonant emphasis: level of the cutoff band vs a band above it (F5)."""
+    """Resonant emphasis: level of the cutoff band vs a band above it (F5).
+    Saw at C4 (f0 261.63): cutoff 440 Hz lifts the 2nd partial (523 Hz) over
+    the 4th (1047 Hz) - bands sit ON the harmonics, never between them."""
     import _measure as M
     sr = _sr()
     def peak_ref(x):
-        return M.band_level_db(x, 400.0, 480.0, sr) - M.band_level_db(x, 900.0, 1100.0, sr)
+        return M.band_level_db(x, 480.0, 560.0, sr) - M.band_level_db(x, 1000.0, 1200.0, sr)
     return {"bf": peak_ref(np.asarray(bf_x, dtype=np.float64)),
             "irr": peak_ref(np.asarray(irr_x, dtype=np.float64))}
 
@@ -842,7 +841,7 @@ def _register_session1() -> None:
         irr_apply=lambda cp: {"Osc1CoarsePitch": float(cp)},
         verify=lambda cp: [("Osc1CoarsePitch", float(cp))],
         convert=lambda raw: 24.0 + (int(raw) - 64),      # shipped: cp = 24 + semi
-        estimator=_est_semi,
+        estimator=_est_hz,
         # the sweep MOVES the oscillator: expected f0 shifts with the value
         capture_cfg={"f0_of": lambda v, note: 440.0 * 2 ** ((note - 69) / 12.0)
                      * 2 ** ((v - 64) / 12.0)})
@@ -852,7 +851,7 @@ def _register_session1() -> None:
         irr_apply=lambda v: {"Osc1FinePitch": float(v)},
         verify=lambda v: [("Osc1FinePitch", float(v))],
         convert=qm.fine_pitch_norm,
-        estimator=_est_cents,
+        estimator=_est_pitch_hz,
         # detune shifts f0 by the calibrated 1.6 cent per raw step
         capture_cfg={"f0_of": lambda v, note: 440.0 * 2 ** ((note - 69) / 12.0)
                      * 2 ** (1.6 * (v - 64) / 1200.0)})
@@ -867,8 +866,10 @@ def _register_session1() -> None:
         capture_cfg={"f0_expected": 0})      # peak = cutoff, not the note
 
     SETUPS["F4"] = RowSetup(
-        # serial: BF F2 rings (self-osc); IR side = the SHIPPED serial mapping
-        bf_sdata=lambda raw: _f_isolation({117: 1, 98: int(raw), 100: 120, 78: 127}),
+        # serial: BF F2 rings (self-osc); IR side = the SHIPPED serial mapping.
+        # byte 97 = F2 TYPE (0 = off -> the serial chain is silent; 1 = LP active)
+        bf_sdata=lambda raw: _f_isolation({117: 1, 97: 1, 98: int(raw), 100: 120,
+                                           78: 127}),
         irr_apply=lambda v: {"Filter2State": 2.0, "FilterFormerRouting": 1.0,
                             "DigiFormerType": 7.0, "DigiFormerAmount": float(v),
                             "DigiFormerColor": 1.0},
@@ -878,15 +879,16 @@ def _register_session1() -> None:
         capture_cfg={"f0_expected": 0})
 
     SETUPS["F5"] = RowSetup(
-        # saw + cutoff 440: resonance lifts the 440 band vs the 1 kHz band
-        bf_sdata=lambda raw: _f_isolation({8: 0, 78: 64, 80: int(raw)}),
+        # saw (Blofeld SHAPES: 0 = OFF!, 2 = Saw) + cutoff 440: resonance lifts
+        # the 2nd partial (523 Hz) vs the 4th (1047 Hz)
+        bf_sdata=lambda raw: _f_isolation({8: 2, 78: 64, 80: int(raw)}),
         irr_apply=lambda v: {"Filter1Reso": float(v)},
         verify=lambda v: [("Filter1Reso", float(v))],
         convert=lambda raw: min(1.0, max(0, int(raw)) / qm.BLOFELD_RESO_SELF_OSC_RAW),
         estimator=_est_reso_db)
 
     SETUPS["F6"] = RowSetup(
-        bf_sdata=lambda raw: _f_isolation({8: 0, 78: 64, 86: int(raw)}),
+        bf_sdata=lambda raw: _f_isolation({8: 2, 78: 64, 86: int(raw)}),
         irr_apply=lambda v: {"Filter1Keytrack": float(v)},
         verify=lambda v: [("Filter1Keytrack", float(v))],
         convert=qm.norm,
@@ -912,19 +914,22 @@ def _register_session1() -> None:
         capture_cfg={"dur": 3.5})
 
     # seeds (curated research-doc values, provenance-tagged; spec reuse map)
+    # F2: PROFILING-INIT gives CENT OFFSETS; the row measures absolute pitch
+    # (pitch band = cent RATIO), so the seed measures are expressed in Hz.
     SEEDS.setdefault("F2", [])
+    _f2_hz = lambda cents: round(261.63 * 2 ** (cents / 1200.0), 2)
     SEEDS["F2"] += [
         {"row": "F2", "axis": "bf", "value": 0.0, "take": 1,
-         "measures": {"bf": -101.0, "irr": -101.0},
+         "measures": {"bf": _f2_hz(-101), "irr": _f2_hz(-101)},
          "provenance": "doc:PROFILING-INIT-2026-11-21"},
         {"row": "F2", "axis": "bf", "value": 32.0, "take": 1,
-         "measures": {"bf": -50.0, "irr": -51.0},
+         "measures": {"bf": _f2_hz(-50), "irr": _f2_hz(-51)},
          "provenance": "doc:PROFILING-INIT-2026-11-21"},
         {"row": "F2", "axis": "bf", "value": 64.0, "take": 1,
-         "measures": {"bf": 0.0, "irr": 0.0},
+         "measures": {"bf": 261.63, "irr": 261.63},
          "provenance": "doc:PROFILING-INIT-2026-11-21"},
         {"row": "F2", "axis": "bf", "value": 127.0, "take": 1,
-         "measures": {"bf": 100.0, "irr": 101.0},
+         "measures": {"bf": _f2_hz(100), "irr": _f2_hz(101)},
          "provenance": "doc:PROFILING-INIT-2026-11-21"},
     ]
     SEEDS.setdefault("F3", [])
@@ -1464,18 +1469,24 @@ def report(session: int, log: Path | None = None) -> None:
         if not recs:
             print(f"{rid}: no data")
             continue
-        bf_pts = sorted({(float(r["value"]), r["measures"]["bf"])
-                         for r in recs if r["axis"] == "bf" and "bf" in r["measures"]})
-        irr_pts = sorted({(float(r["value"]), r["measures"]["irr"])
-                          for r in recs if r["axis"] == "irr" and "irr" in r["measures"]})
-        convert = SETUPS[rid].convert if rid in SETUPS else None
-        if len(bf_pts) >= 2 and (convert is not None or len(irr_pts) >= 2):
-            verdict, details = evaluate_row(row.quantity, bf_pts, irr_pts
-                                            if convert is None else irr_pts, convert)
+        # comparison pairs: one capture holds BOTH devices at the same condition
+        pairs = sorted(
+            (float(r["value"]), float(r["measures"]["bf"]), float(r["measures"]["irr"]))
+            for r in recs
+            if r["axis"] == "bf" and "bf" in r.get("measures", {})
+            and "irr" in r.get("measures", {}))
+        # irr-axis records are Iridium device-scale ANCHOR data (for fix sessions)
+        anchors = sum(1 for r in recs if r["axis"] == "irr")
+        if len(pairs) >= 2:
+            verdict, details = evaluate_row(
+                row.quantity,
+                [(v, b) for v, b, _ in pairs],
+                [(v, i) for v, _, i in pairs])
         else:
-            verdict, details = "pending", {"n_bf": len(bf_pts), "n_irr": len(irr_pts)}
+            verdict, details = "pending", {"n_pairs": len(pairs)}
         prov = ",".join(row.reuse) if row.reuse else "fresh"
-        print(f"{rid} [{row.quantity}] {verdict} ({prov}) {details}")
+        print(f"{rid} [{row.quantity}] {verdict} ({prov}) {details} "
+              f"irr_anchors={anchors}")
 
 
 def main(argv: list[str] | None = None) -> int:
