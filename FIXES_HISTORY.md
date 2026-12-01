@@ -20,6 +20,27 @@ M1–M3/M5–M7/L8. Offen (Schätzer/Setup): F4/F6/T1/T2/T4/T7/T8/T9/L5/L6/L7, M
 (Kampagnen-Non-Goal) — deshalb kein Versionsbump; alle Fixes gehen in die
 Fix-Session-Queue (`TODO_MEASURE.md` §0).
 
+## Release 0.7.0 (2026-12-01) — Arpeggiator Phase 1
+
+- **Blofeld arpeggiator (SDATA 311..358) is now converted** (`qpat_map.arp_overrides`,
+  TODO.md §2, design `docs/research/ARPEGGIATOR-DESIGN-2026-11-28.md`): enable block
+  (Mode → ArpOn/PlayerMode/Latch; One Shot and Hold degrade with notes), Direction →
+  ArpAlgo (0/1/2/4), Octave → ArpOct (clamped to 4 oct), Sort Order → ArpSortOrder
+  (identity), Velocity → ArpVeloMode (identity 0..2, fixed velocities noted),
+  Clock → ArpStepLength (verified 1/8→7, 1/16→10 exact; others nearest anchor + note),
+  Ptn Reset/Length → ArpReset, Timing Factor → ArpSwing neutral 0.5. Pattern, 32 step
+  bytes, gate (ArpGate) and tempo (TimeBpm) degrade to signal notes (one grouped note
+  for the steps). A043: 199 overrides / 18 unmapped (was 176 / 60 bare arp names).
+- **P4:** all arp enum keys are written on every conversion, even for arp-off sounds —
+  the v8 template values are stale under the runtime enum (PlayerMode 0 reads 'Off').
+- Webapp prognosis (`matching.py`): arp part now scores "mapped with N degradations"
+  instead of a flat 0.1 when the arp is on.
+- Tests: new `tests/test_arp_map.py` (16 tests). Full suite: 511 passed, 1 skipped.
+- Param-survey campaign branch merged into main first (measurement-only, FF).
+- **Pending on the measurement machine** (TODO.md §3, ARP-M1..M9): full runtime
+  ArpStepLength table, ArpOn-load semantics, gate/duty-cycle bridge, ROM pattern
+  bridge, TimeBpm scale/side effects — Phase 2 (§4) waits for those measurements.
+
 ## Release 0.6.7 (2026-11-26)
 
 - **Filter envelope amount reverted to `norm(raw)`** (undoes 0.6.5's

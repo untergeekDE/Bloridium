@@ -198,13 +198,16 @@ def estimate_match(parsed: dict, unmapped: list[str], qm) -> dict:
             penalties.append(f"Modulation {m}: destination {dst!r} not representable on Iridium")
     env_mod = max(0.0, 1.0 - 0.02 * lost)
 
-    # --- arp: completely unmapped ---
+    # --- arp: mapped since 0.7.0 (Phase 1, TODO.md §2); remaining notes = degradations ---
     arp_mode = p.get("Arpeggiator Mode", 0)
     if arp_mode in (0, "off"):
         arp = 1.0
     else:
-        arp = 0.1
-        penalties.append("Arpeggiator active, but not mapped")
+        arp_notes = [u for u in unmapped if u.startswith(("Arpeggiator", "Arp user pattern"))]
+        arp = max(0.4, 1.0 - 0.15 * len(arp_notes))
+        if arp_notes:
+            penalties.append(f"Arpeggiator mapped with {len(arp_notes)} degradation(s) "
+                             f"(pattern/gate/tempo/steps - ARP-M*)")
 
     parts = {"osc": osc, "filter": filt, "fx": fx, "env_mod": env_mod, "arp": arp}
     score = 100.0 * sum(WEIGHTS[k] * parts[k] for k in WEIGHTS)

@@ -15,6 +15,8 @@ from __future__ import annotations
 import math
 import re
 
+from .blofeld_dump import ARP_SORT, ARP_VEL
+
 # Enum tables (display -> value) = RUNTIME values of OS 4.1.0b2, live-verified
 # on 2026-11-18 (docs/refs/runtime_enums_2026-11-18.md). KEY FINDING
 # 2026-11-18 (controlled load test, v14 file written by us, loaded on the device):
@@ -459,6 +461,145 @@ def envelope_time_norm(stage: str, raw) -> float:
 # sync, so pick a moderate amount: 0.25 (~9 semitones) was tuned by ear on
 # Don Solaris E016 ("P1 Sync", Iridium slot 215) - 1.0 was far too extreme.
 SYNC_AMOUNT = 0.25
+
+# ---- Arpeggiator: Blofeld SDATA 311..358 -> Iridium arp keys ----
+# Design: docs/research/ARPEGGIATOR-DESIGN-2026-11-28.md; backlog: TODO.md §2 (Phase 1).
+# P4 (stale v8 template enums, design §3.4): every arp ENUM key is written explicitly
+# on EVERY conversion, even for arp-off sounds (template PlayerMode=0 reads 'Off' at
+# runtime). Continuous keys keep the template value in Phase 1 (ArpGate, TODO §2).
+# Blofeld Direction (317) -> Iridium ArpAlgo runtime enum; the Alt Up/Down
+# boundary-note repeat is unresolved (Q5/ARP-M5): 2/4 (no repeat) chosen, 3/5 possible.
+ARP_ALGO = {0: (0.0, "Up"), 1: (1.0, "Down"), 2: (2.0, "Up^Down"), 3: (4.0, "DownvUp")}
+# Verified runtime ArpStepLength indices (design §3.1), keyed by clock length in
+# beats (quarter note = 1); the full runtime list is ARP-M1/M3 (Q2).
+ARP_STEP_LENGTH_VERIFIED = {0.5: (7.0, "1/8"), 0.25: (10.0, "1/16")}
+
+
+def _clock_beats(label: str) -> float:
+    """Blofeld clock label (blofeld_dump.ARP_CLOCKS) -> length in beats (quarter = 1)."""
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*bars?$", label)
+    if m:
+        return float(m.group(1)) * 4.0
+    m = re.match(r"^1/(\d+)(T|\.)?$", label)
+    if m:
+        beats = 4.0 / int(m.group(1))
+        if m.group(2) == "T":
+            beats *= 2.0 / 3.0       # triplet
+        elif m.group(2) == ".":
+            beats *= 1.5             # dotted
+        return beats
+    return 0.25                      # unknown label -> assume 1/16
+
+
+def arp_step_length(clock_label) -> tuple[float, str, list[str]]:
+    """Clock label -> (ArpStepLength runtime index, display, unmapped notes)."""
+    label = clock_label if isinstance(clock_label, str) else ""
+    beats = _clock_beats(label) if label else 0.25
+    for anchor, (idx, lab) in ARP_STEP_LENGTH_VERIFIED.items():
+        if abs(beats - anchor) < 1e-9:
+            return idx, lab, []
+    anchor = min(ARP_STEP_LENGTH_VERIFIED, key=lambda a: abs(math.log(beats / a)))
+    idx, lab = ARP_STEP_LENGTH_VERIFIED[anchor]
+    note = (f"Arpeggiator Clock {label!r} -> ArpStepLength {lab} (nearest verified "
+            f"anchor; full runtime table = ARP-M1/M3)")
+    return idx, lab, [note]
+
+
+def arp_overrides(p: dict, sdata) -> tuple[dict, list]:
+    """Blofeld arpeggiator (SDATA 311..358) -> Iridium arp keys. Phase 1 (TODO.md §2).
+
+    Returns (overrides, unmapped_notes). All arp enum keys are always written (P4).
+    """
+    ov: dict[str, tuple[float, str]] = {}
+    notes: list[str] = []
+
+    def setp(key, value, display=""):
+        ov[key] = (float(value), display)
+
+    def as_int(v, default=0):
+        return int(v) if isinstance(v, (int, float)) else default
+
+    mode = as_int(p.get("Arpeggiator Mode"))
+    arp_on = mode != 0
+    # Enable block (SDATA 311): off -> (ArpOn 0, Latch 0); on -> (1, 0);
+    # One Shot -> on + note; Hold -> (1, 1). PlayerMode=1 'Arp' is ALWAYS written
+    # (P4: the v8 template value 0 reads 'Off' under the runtime enum).
+    setp("PlayerMode", 1.0, "Arp")
+    if mode == 3:                       # Hold
+        setp("ArpOn", 1.0, "Active")
+        setp("Latch", 1.0, "On")
+    elif arp_on:
+        setp("ArpOn", 1.0, "Active")
+        setp("Latch", 0.0, "Off")
+        if mode == 2:                   # One Shot
+            notes.append("Arpeggiator Mode One Shot -> continuous arp (single pass not "
+                         "representable, ARP-M9)")
+    else:
+        setp("ArpOn", 0.0, "Off")
+        setp("Latch", 0.0, "Off")
+
+    # Direction (317) -> ArpAlgo
+    algo = ARP_ALGO.get(as_int(p.get("Arpeggiator Direction")), ARP_ALGO[0])
+    setp("ArpAlgo", algo[0], algo[1])
+    # Octave (316) -> ArpOct, clamped to the 4-oct runtime maximum (Q8)
+    oct_raw = as_int(p.get("Arpeggiator Octave"))
+    setp("ArpOct", float(min(oct_raw, 3)), f"{min(oct_raw, 3) + 1} oct")
+    if oct_raw > 3:
+        notes.append(f"Arpeggiator Octave raw {oct_raw} ({oct_raw + 1} oct) clamped to 4 oct")
+    # Sort Order (318) -> ArpSortOrder, identity 0..5 (label -> index)
+    sort = p.get("Arpeggiator Sort Order", "as played")
+    sort_idx = ARP_SORT.index(sort) if isinstance(sort, str) and sort in ARP_SORT else 0
+    setp("ArpSortOrder", float(sort_idx), sort if isinstance(sort, str) else "as played")
+    # Velocity (319) -> ArpVeloMode, identity 0..2; fixed velocities unmappable
+    velo = p.get("Arpeggiator Velocity", "Each Note")
+    velo_idx = ARP_VEL.index(velo) if isinstance(velo, str) and velo in ARP_VEL else 0
+    if velo_idx >= 3:
+        notes.append(f"Arpeggiator Velocity {velo!r} (fixed velocity) not representable "
+                     f"-> Each Note")
+        velo_idx = 0
+    setp("ArpVeloMode", float(velo_idx), ARP_VEL[velo_idx])
+    # Clock (314) -> ArpStepLength via the note-value bridge
+    idx, lab, step_notes = arp_step_length(p.get("Arpeggiator Clock", "1/16"))
+    setp("ArpStepLength", idx, lab)
+    notes += step_notes
+    # Pattern (312): only off -> '1' in Phase 1; ROM/user-pattern bridge = ARP-M6
+    pat = as_int(p.get("Arpeggiator Pattern"))
+    setp("ArpPattern", 0.0, "'1'")
+    if pat:
+        notes.append(f"Arpeggiator Pattern {pat} -> '1' (pattern bridge = ARP-M6)")
+    # Ptn Reset (322) + Ptn Length (323) -> ArpReset (raw 1..15 = limits 2..16)
+    reset = as_int(p.get("Arpeggiator Ptn Reset"))
+    plen = as_int(p.get("Arpeggiator Ptn Length"))
+    if not reset:
+        setp("ArpReset", 0.0, "Off")
+    elif plen == 0:
+        setp("ArpReset", 0.0, "Off")
+        notes.append("Arpeggiator Ptn Length 1 with Ptn Reset on -> ArpReset Off "
+                     "(Iridium limit minimum is 2)")
+    else:
+        setp("ArpReset", float(plen), f"Limit {plen + 1}")
+    # Timing Factor (320) -> ArpSwing stays neutral 0.5 (per-step swing not representable)
+    setp("ArpSwing", 0.5, "0.5 (no shuffle)")
+    tf = as_int(p.get("Arpeggiator Timing Factor"))
+    if tf:
+        notes.append(f"Arpeggiator Timing Factor {tf} not mapped (per-step swing not "
+                     f"representable; ArpSwing stays neutral)")
+    # Length (315) -> ArpGate: Phase 1 writes nothing (template value stays), note only
+    if arp_on:
+        notes.append(f"Arpeggiator Length raw {as_int(p.get('Arpeggiator Length'))} "
+                     f"(gate/duty-cycle curve uncalibrated, ARP-M4)")
+        notes.append(f"Arpeggiator Tempo raw {as_int(p.get('Arpeggiator Tempo'))} not "
+                     f"converted (device-global TimeBpm side effect; TODO.md §5, ARP-M7/M8)")
+    # 32 step bytes (327..358): one grouped note, only if non-default or arp on
+    if sdata is not None and len(sdata) >= 359:
+        steps = list(sdata[327:359])
+    else:
+        steps = [as_int(p.get(f"Arp Pattern Step/Glide/Accent {i}")) for i in range(1, 17)] \
+              + [as_int(p.get(f"Arp Pattern Timing/Length {i}")) for i in range(1, 17)]
+    if arp_on or any(b != 0 for b in steps):
+        notes.append("Arp user pattern (32 step bytes) not convertible - no user patterns "
+                     "on the Iridium (ROM best-fit bridge = ARP-M6)")
+    return ov, notes
 
 
 def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
@@ -1110,8 +1251,10 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         # effect 0.20/0.30x too weak at raw 32/64, see f2 profiling 2026-11-21).
         setp("DriveDryWet", 1.0, "full wet (insert)")
 
-    # --- arp ---
-    unmapped += [k for k in p if k.startswith("Arp")]
+    # --- arp (Phase 1, TODO.md §2; design ARPEGGIATOR-DESIGN-2026-11-28.md) ---
+    arp_ov, arp_notes = arp_overrides(p, sdata)
+    ov.update(arp_ov)
+    unmapped += arp_notes
 
     return ov, unmapped
 

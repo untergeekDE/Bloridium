@@ -5,7 +5,8 @@
 geladen, alle Blofeld-Indizes gegen SysEx-Spec §3.1 geprüft) · **Version:** aktuell
 0.6.7 (`bloridium/version.py`), Ziel 0.7.0 = Arp-Release · **Start:** nach Merge der
 Param-Survey-Kampagne (Branch `param-survey`) — während der Kampagne keine
-`qpat_map.py`-Änderungen (Kampagnen-Regel).
+`qpat_map.py`-Änderungen (Kampagnen-Regel). **Erledigt 2026-12-01:** Kampagne per
+FF in `main` gemerged; Phase 1 implementiert (v0.7.0).
 
 **Namensraum-Hinweis:** Die Mess-IDs hier (M1–M9, M-length, M-steps) sind die des
 Design-Docs. Zur Vermeidung von Kollisionen mit den Param-Survey-Zeilen M1–M8 in
@@ -44,33 +45,34 @@ Plug-Punkt: `qpat_map.py` 1113–1114 → neue Helper-Funktion
 `arp_overrides(p, sdata) -> (overrides, unmapped)`, eingebunden in
 `blofeld_to_qpat_params()`.
 
-- [ ] **Enable-Block** (SDATA 311 → `ArpOn`/`PlayerMode`/`Latch`): off→(0, 1, 0);
+- [x] **Enable-Block** (SDATA 311 → `ArpOn`/`PlayerMode`/`Latch`): off→(0, 1, 0);
       on→(1, 1, 0); One Shot→on + unmapped-Note; Hold→(1, 1, 1). `PlayerMode=1 'Arp'`
       immer schreiben (P4).
-- [ ] **Skalare:** `ArpAlgo` (Up→0, Down→1, Alt Up→2 `Up^Down`, Alt Down→4 `DownvUp`;
+- [x] **Skalare:** `ArpAlgo` (Up→0, Down→1, Alt Up→2 `Up^Down`, Alt Down→4 `DownvUp`;
       ARP-M5 klärt 2/4 vs 3/5), `ArpOct` (Identität, Clamp `min(raw, 3)`, 5..10
       Oktaven → 4 + Note), `ArpSortOrder` (Identität 0..5), `ArpVeloMode` (Identität
       0..2; fix 32/64/100/127 → unmapped-Note).
-- [ ] **Rate:** `ArpStepLength` über Clock-Notenwert-Brücke; exakt für verifizierte
+- [x] **Rate:** `ArpStepLength` über Clock-Notenwert-Brücke; exakt für verifizierte
       Indizes (1/8→7, 1/16→10), sonst nächst-verifizierter Anker + Note (bis
       ARP-M1/M3 die Tabelle füllen); Bereichs-Clamps (1/96, Multi-Bar) + Note.
-- [ ] **Gate:** Phase 1 schreibt **nichts** (Template-Wert bleibt) + eine Note
+- [x] **Gate:** Phase 1 schreibt **nichts** (Template-Wert bleibt) + eine Note
       `Arpeggiator Length raw N (gate curve uncalibrated, ARP-M4)`.
-- [ ] **Pattern/Reset:** `ArpPattern` off→0 (`'1'`), alles andere → 0 + Note (Bridge
+- [x] **Pattern/Reset:** `ArpPattern` off→0 (`'1'`), alles andere → 0 + Note (Bridge
       nach ARP-M6); `ArpReset` aus Ptn Reset + Ptn Length (off→0; on→raw 1..15 =
       Limit 2..16; Ptn Length 1 → 0 + Note).
-- [ ] **Swing:** `ArpSwing = 0.5` immer (Timing Factor nicht übertragbar); Note, wenn
+- [x] **Swing:** `ArpSwing = 0.5` immer (Timing Factor nicht übertragbar); Note, wenn
       raw ≠ 0.
-- [ ] **Degradations-Regeln:** eine spezifische Zeile pro nicht mappbarem *Wert*
+- [x] **Degradations-Regeln:** eine spezifische Zeile pro nicht mappbarem *Wert*
       (nicht Parameter); die 32 Step-Bytes → **eine** grouped Note, nur wenn
       nicht-default oder Arp an (unmapped-Log signalkräftig halten — A043 hat heute
       schon 60 Einträge, der Arp darf keine 30+ Rauschzeilen pro Sound addieren).
-- [ ] **Tests (TDD):** Enable-Block je Mode; Skalar-Brücken; Clamp-Fälle; P4 (alle
+- [x] **Tests (TDD):** Enable-Block je Mode; Skalar-Brücken; Clamp-Fälle; P4 (alle
       Keys geschrieben, auch arp-off); unmapped-Noten-Format; grouped Note bei
       arp-off/default-steps **nicht**.
-- [ ] **Akzeptanz Phase 1:** Suite grün; ein arp-tragender Bank-A-Sound (7/128 mit
+- [x] **Akzeptanz Phase 1:** Suite grün; ein arp-tragender Bank-A-Sound (7/128 mit
       Mode ≠ 0) konvertieren; Arp-Keys am Gerät per Readback verifizieren;
       ARP-M2-Check (läuft der Arp nach Patch-Load ohne Arp|Seq/Play?).
+      **Stand 2026-12-01:** Suite grün (511 passed); Geräte-Readback/ARP-M2 offen in §3.
 
 ## 3. Messungen (Session 5, nach Kampagne)
 
@@ -147,14 +149,14 @@ billig, entblocken Phase 1), dann ARP-M3/M4 (Kalibrierkurven), dann ARP-M5/M6/M6
 
 ## 6. Doku, Skill, Release
 
-- [ ] `docs/MAPPING-MASTER.md` Arp-Zeilen (heute alle ❌) je Phase aktualisieren
+- [x] `docs/MAPPING-MASTER.md` Arp-Zeilen (heute alle ❌) je Phase aktualisieren
       (✅/🟡/⚠️/❌ + Kalibrierklasse wie im Design §4).
 - [ ] `CALIBRATE.md`: gemessene Arp-Kalibrierungen aus ARP-M1–M9 eintragen (Klasse
       „measured" mit Datum/Session).
 - [ ] `docs/FINDINGS.md`: Rig-Fakten aus den Arp-Messungen (z. B. Auto-Run-Verhalten,
       Patch-Load-Nebeneffekte).
-- [ ] **bloridium-Skill** aktualisieren (CLAUDE.md-Regel: Code-Verbesserung ⇒ Skill
+- [x] **bloridium-Skill** aktualisieren (CLAUDE.md-Regel: Code-Verbesserung ⇒ Skill
       korrigieren).
-- [ ] `bloridium/version.py` → 0.7.0; `FIXES_HISTORY.md`-Eintrag.
-- [ ] Webapp: `unmapped`-Zähler prüfen — die grouped Arp-Note darf die
+- [x] `bloridium/version.py` → 0.7.0; `FIXES_HISTORY.md`-Eintrag.
+- [x] Webapp: `unmapped`-Zähler prüfen — die grouped Arp-Note darf die
       „not in MIDI map"-Statistik nicht sprengen.

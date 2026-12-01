@@ -1,7 +1,12 @@
 # Master table: Blofeld parameters -> Iridium qpat (mapping status)
 
 Created: 2026-11-09. Based on: `bloridium/blofeld_dump.py` (SDATA table, spec 3.1) + `bloridium/qpat_map.py`.
-Reference sound: A043 "SH Power" (176 qpat overrides / 60 unmapped Blofeld parameters of 290, 2026-11-22).
+Reference sound: A043 "SH Power" (176 qpat overrides / 60 unmapped Blofeld parameters of 290, 2026-11-22;
+after v0.7.0 arp Phase 1: 199 overrides / 18 unmapped, 2026-12-01).
+
+**2026-12-01 (v0.7.0):** arpeggiator Phase 1 mapped (`qpat_map.arp_overrides`, TODO.md §2, design
+`docs/research/ARPEGGIATOR-DESIGN-2026-11-28.md`). **P4:** all arp enum keys are written on every
+conversion, even arp-off — v8 template values are stale under the runtime enum (PlayerMode 0 = 'Off').
 
 **2026-11-18 rebuild (live-verified decisions + enum scans; device exports qpat v14):**
 - Aftertouch: **Poly AT** — `AfterTouchDoPoly=1.0` (user, live). Matrix src "After Touch"=**17.0**.
@@ -298,57 +303,27 @@ srcs without equivalent: Control W-Z, Unisono V., Modifier 1-4, Sustain/Foot/Bre
 
 | SDATA | Blofeld parameter | Iridium qpat target | Status | Deviation / Notes |
 |---|---|---|---|---|
-| 311 | Arpeggiator Mode | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 312 | Arpeggiator Pattern | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 314 | Arpeggiator Clock | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 315 | Arpeggiator Length | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 316 | Arpeggiator Octave | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 317 | Arpeggiator Direction | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 318 | Arpeggiator Sort Order | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 319 | Arpeggiator Velocity | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 320 | Arpeggiator Timing Factor | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 322 | Arpeggiator Ptn Reset | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 323 | Arpeggiator Ptn Length | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 326 | Arpeggiator Tempo | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 327 | Arp Pattern Step/Glide/Accent 1 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 328 | Arp Pattern Step/Glide/Accent 2 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 329 | Arp Pattern Step/Glide/Accent 3 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 330 | Arp Pattern Step/Glide/Accent 4 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 331 | Arp Pattern Step/Glide/Accent 5 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 332 | Arp Pattern Step/Glide/Accent 6 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 333 | Arp Pattern Step/Glide/Accent 7 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 334 | Arp Pattern Step/Glide/Accent 8 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 335 | Arp Pattern Step/Glide/Accent 9 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 336 | Arp Pattern Step/Glide/Accent 10 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 337 | Arp Pattern Step/Glide/Accent 11 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 338 | Arp Pattern Step/Glide/Accent 12 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 339 | Arp Pattern Step/Glide/Accent 13 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 340 | Arp Pattern Step/Glide/Accent 14 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 341 | Arp Pattern Step/Glide/Accent 15 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 342 | Arp Pattern Step/Glide/Accent 16 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 343 | Arp Pattern Timing/Length 1 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 344 | Arp Pattern Timing/Length 2 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 345 | Arp Pattern Timing/Length 3 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 346 | Arp Pattern Timing/Length 4 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 347 | Arp Pattern Timing/Length 5 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 348 | Arp Pattern Timing/Length 6 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 349 | Arp Pattern Timing/Length 7 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 350 | Arp Pattern Timing/Length 8 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 351 | Arp Pattern Timing/Length 9 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 352 | Arp Pattern Timing/Length 10 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 353 | Arp Pattern Timing/Length 11 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 354 | Arp Pattern Timing/Length 12 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 355 | Arp Pattern Timing/Length 13 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 356 | Arp Pattern Timing/Length 14 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 357 | Arp Pattern Timing/Length 15 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
-| 358 | Arp Pattern Timing/Length 16 | - | ❌ unmapped | entire arpeggiator (mode/pattern/steps/tempo) not mapped |
+| 311 | Arpeggiator Mode | ArpOn + PlayerMode + Latch | 🟡 approximation | off→(0,1,0); on→(1,1,0); One Shot→on + note; Hold→(1,1,1). PlayerMode=1 written on EVERY conversion (P4). v0.7.0 Phase 1; device semantics TODO ARP-M2/M9 |
+| 312 | Arpeggiator Pattern | ArpPattern | 🟡 approximation | off→'1' (0); any pattern → '1' + note (no user patterns on the Iridium; ROM best-fit bridge = ARP-M6, Phase 2) |
+| 314 | Arpeggiator Clock | ArpStepLength | 🟡 approximation | note-value bridge: verified 1/8→7, 1/16→10 exact; others nearest verified anchor + note; clamps (1/96, multi-bar) + note; full runtime table = ARP-M1/M3 |
+| 315 | Arpeggiator Length | ArpGate | ❌ unmapped | Phase 1 leaves the template value + note when arp on; gate/duty-cycle bridge needs ARP-M4 + Length value table (Q1) |
+| 316 | Arpeggiator Octave | ArpOct | ⚠️ deviation | identity clamped min(raw,3); raw 4..9 (5..10 oct) → 4 oct + note (upper bound Q8) |
+| 317 | Arpeggiator Direction | ArpAlgo | 🟡 approximation | Up/Down/Alt Up/Alt Down → 0/1/2/4; boundary-repeat 2/4 vs 3/5 = ARP-M5 |
+| 318 | Arpeggiator Sort Order | ArpSortOrder | ✅ direct | identity 0..5 (labels match 1:1, spec §4.14) |
+| 319 | Arpeggiator Velocity | ArpVeloMode | ⚠️ deviation | Each/First/Last Note identity 0..2; fix 32/64/100/127 → Each Note + note (runtime values Q7) |
+| 320 | Arpeggiator Timing Factor | ArpSwing | ❌ unmapped | ArpSwing fixed 0.5 neutral; note when raw ≠ 0 (per-step swing not representable) |
+| 322 | Arpeggiator Ptn Reset | ArpReset | 🟡 approximation | with 323: reset off→0; on→raw 1..15 (limits 2..16); Ptn Length 1 → 0 + note (Iridium limit min 2); notes-vs-steps Q11/ARP-M6b |
+| 323 | Arpeggiator Ptn Length | ArpReset | 🟡 approximation | see 322 |
+| 326 | Arpeggiator Tempo | TimeBpm | ❌ unmapped | not converted: device-global side effect (policy TODO.md §5; scale Q3 = ARP-M7, load side effect Q4 = ARP-M8) |
+| 327-342 | Arp Pattern Step/Glide/Accent 1-16 | - | ❌ unmapped | 32 step bytes → ONE grouped note when arp on or non-default; bitfield decode (Q6) + ROM bridge (ARP-M6) are Phase 2 |
+| 343-358 | Arp Pattern Timing/Length 1-16 | - | ❌ unmapped | see 327-342 |
 | 379 | Category | - | ❌ unmapped | Global/System/etc. |
 
 ## Statistics
 
-- ✅ direct: 40
-- 🟡 approximation: 70
-- ⚠️ deviation: 6
-- ❌ unmapped: 174
+- ✅ direct: 41
+- 🟡 approximation: 76
+- ⚠️ deviation: 8
+- ❌ unmapped: 165
 - **total: 290 Blofeld parameters**
 

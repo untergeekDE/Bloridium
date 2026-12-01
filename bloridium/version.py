@@ -5,5 +5,6 @@ Used by pyproject.toml (dynamic version), the CLI (--version), the web app
 imports so the web app can read it without loading the package.
 """
 
-__version__ = "0.6.7"  # 2026-11-26: filter env amount back to norm(raw) (ear over score)
-# Converter code unchanged since 0.5.3 (A1/A2/A3/A4/A7a), before that 0.5.1/0.5.2
+__version__ = "0.7.0"  # 2026-12-01: arpeggiator Phase 1 (TODO.md §2) - all arp enum keys always written (P4)
+# 0.6.7 (2026-11-26): filter env amount back to norm(raw) (ear over score)
+# Converter code unchanged 0.5.3..0.6.7 (A1/A2/A3/A4/A7a), before that 0.5.1/0.5.2

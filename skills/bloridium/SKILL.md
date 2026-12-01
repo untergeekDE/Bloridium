@@ -87,6 +87,10 @@ Run all commands from the repo root.
    Converted file names are SD-safe by construction (`bloridium.qpat.sd_filename`:
    no spaces, only `[A-Za-z0-9-_.]`) — copy them to the stick **unchanged**
    (`cp transfer/*.qpat /Volumes/<STICK>/`), never rename them to names with spaces.
+   Since v0.7.0 the per-sound Blofeld arpeggiator (SDATA 311–358) is converted as well
+   (Phase 1: mode/direction/octave/sort/velocity/clock/ptn-reset/swing; step patterns,
+   gate and tempo degrade to logged notes — `TODO.md` §2, design in
+   `docs/research/ARPEGGIATOR-DESIGN-2026-11-28.md`).
 3. **Upload**: FAT32 USB stick / SD card → on the Iridium `Load > Actions > Import`
    → into a Favorites set (current assignment: `docs/IRIDIUM-FAVORITES-MAP.md`).
 4. **Select** the sound for playback/measurement via program change into the active
