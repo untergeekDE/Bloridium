@@ -356,7 +356,8 @@ def test_m_row_contexts():
     s = SETUPS["L7"].bf_sdata(96)
     assert s[128] == 1 and s[129] == 64 and s[131] == 64   # FX1 chorus, mix/depth mid
     s = SETUPS["L8"].bf_sdata(96)
-    assert s[144] == 8 and s[148] == 64                # FX2 reverb, decay mid
+    assert s[144] == 8 and s[148] == 100               # FX2 reverb, time byte at
+    # the A3 protocol value (64 decays before the +1.0 s tail window)
     s = SETUPS["L10"].bf_sdata(96)
     assert s[144] == 6 and s[145] == 100               # FX2 delay, mix fixed
 

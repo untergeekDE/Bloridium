@@ -1351,6 +1351,13 @@ def _est_reverb_tail(bf_x, irr_x) -> dict:
         tail = env[tail_i:]
         if len(tail) < 50:
             return float("nan"), float("nan")
+        # floor guard (session-4 evidence): with the reverb OFF (gain 0) or a
+        # dead capture, held AND tail both sit at the interface floor and the
+        # difference reads ~0 dB ("no reverb" masquerading as a loud tail:
+        # bf@0 take2 read -1.27, a dead take read -6.65). Below this level
+        # there is no reverb to measure on this rig -> honest nan.
+        if float(np.mean(tail)) < -85:
+            return float("nan"), float("nan")
         lvl = float(np.mean(tail)) - held
         t = np.arange(len(tail)) * 0.01
         k = np.polyfit(t, tail, 1)[0] if len(tail) > 10 else float("nan")
@@ -1535,16 +1542,23 @@ def _register_session4() -> None:
         fx="none", keep_raw=True)
 
     SETUPS["L8"] = RowSetup(
-        bf_sdata=lambda v: _f_isolation({144: 8, 145: int(v), 147: 64, 148: 64}),
+        # 148 = the FX2 reverb TIME byte; A3 (the seed protocol, tor_ group in
+        # profile_todo_measure.py) ran it at 100, not 64 - at 64 the tail decays
+        # before _est_reverb_tail's +1.0 s window and every fresh take reads the
+        # floor (session-4 first-run evidence: all fresh L8 tails at the -58 dB
+        # dry level despite readback-verified applies).
+        bf_sdata=lambda v: _f_isolation({144: 8, 145: int(v), 147: 64, 148: 100}),
         irr_apply=lambda v: {"FX1Type": 0.0, "FX2Type": 6.0,
                              "ReverbGain": float(v),
-                             "ReverbTime": qm.norm(64),
+                             "ReverbTime": qm.norm(100),
                              "ReverbColor": qm.norm(64)},
         verify=lambda v: [("FX2Type", 6.0), ("ReverbGain", float(v)),
-                         ("ReverbTime", qm.norm(64))],
+                         ("ReverbTime", qm.norm(100))],
         convert=qm.norm,
         estimator=_est_reverb_tail,
-        capture_cfg={"dur": 5.5},
+        capture_cfg={"dur": 5.5, "f0_expected": 0},  # wet tail biases the
+        # f0 tracker (+61 cents at high mix, Blofeld reverb shimmer) - the
+        # gate must not block FX rows (L7/L9 pattern)
         capture_fn=_capture_release,
         fx="none", keep_raw=True)
 
