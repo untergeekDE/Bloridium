@@ -69,7 +69,9 @@ value as a zero check and the extremes). Measure the **audio-domain quantity**
 | Filter cutoff | Hz at self-oscillation / spectrum peak | calib 200–205 |
 
 Every capture gets a **fundamental sanity check** (FFT peak must sit at the
-expected pitch — a wrong patch in a buffer shows up here immediately).
+expected pitch — a wrong patch in a buffer shows up here immediately). Rows
+whose audible character legitimately shifts f0 (FX wet tails, deep vibrato)
+disable the gate (`f0_expected: 0`) and rely on readback verification instead.
 
 ### 1.5 Anchors, not factors
 
@@ -87,7 +89,10 @@ freezes the anchors, document the measurement in
   fake depth at ~400 Hz (2026-11-26).
 - **QUIR shell flakiness:** memory-dump garbage right after `init-patch`;
   "No free DTD!" (USB transfer descriptors exhausted) after many commands →
-  power-cycle, scripts resume from their logs.
+  power-cycle, scripts resume from their logs. After a freeze, short
+  power-cycles often leave the USB shell dead — a 10–15 s full discharge
+  recovers it (twice confirmed); an enumerated-but-silent Iridium needs one
+  more power-cycle.
 - **Dead rows:** a swallowed set-param leaves a matrix row inert while the
   readback of *other* params looks fine — verify the row under test, not just
   anything.
@@ -103,87 +108,126 @@ freezes the anchors, document the measurement in
 - **Iridium scales are rarely linear** in time/frequency — never map with
   `norm()` where the device is log-scaled (cutoff, glide, envelope times,
   LFO speed were all wrong before calibration).
+- **Seed protocols must match the row protocol to the byte** (2026-12-01,
+  session 4/L8): a seed table measured under a different isolation base or FX
+  byte is not an anchor — retract it and judge fresh data alone.
+- **Floor-vs-floor artifacts:** when a tail window sits at the interface floor
+  (reverb off, dead capture), level differences read ~0 dB and masquerade as
+  loud tails — estimators must guard with an absolute floor (−85 dB) and
+  return nan.
 
 ---
 
-## 2. Calibrated parameters (shipped in `qpat_map.py`)
+## 2. Master table — the parameter survey (2026-11-28 → 2026-12-01)
 
-| Parameter | Calibration | Source / date |
+One row per survey row, measured per §1 by the `param_survey` campaign
+(spec: `docs/research/superpowers/specs/2026-11-28-param-survey-design.md`,
+journal with per-session evidence and curves:
+`docs/research/PARAM-SURVEY-2026-11-28.md`, whose "Consolidated row reference"
+section carries the raw→IR anchor proposals a fix session needs).
+
+Verdict legend: ✅ confirmed (within band) · 📏 curve (mapping works but needs
+an anchor curve) · ⚠️ open (estimator or setup limitation — no verdict yet) ·
+❗ broken (mapping defect found) · — not measured. Verdict bands: pitch ±10
+cents · times ratio 0.75–1.33 · levels ±1.5 dB (per-device median-normalized)
+· mod→pitch ±10 % · mod→cutoff ±2 dB · rate ±10 %. Provenance:
+`imported (source, date)` · `spot-check` · `extend` · `fresh` — the spec's
+reuse-first classes; tainted older data (T1/T2/T7/F7) was re-measured fresh.
+
+### 2.1 Shipped calibrations the survey confirmed
+
+| Row | Parameter BF → IR | Qty | Verdict | Worst deviation | Provenance | Action |
+|---|---|---|---|---|---|---|
+| F1 | Osc Octave/Semitone → `OscNCoarsePitch` | pitch | ✅ | 1.65 cent / 14 pts | imported (semitone_slots 2026-11-22) + fresh | none |
+| F2 | Osc Detune → `OscNFinePitch` | pitch | ✅ | 1.19 cent / 18 pts (±203 cent/unit) | imported (PROFILING-INIT 2026-11-21) + spot-check | none |
+| T5 | Glide Rate → `GlideRate` | time | ✅ | equal-time anchors match exactly (0.155/0.592/1.013/2.117 s) | imported (GLIDE-2026-11-21) + spot-check | none |
+| M4 | Filter Env Amount → `FilterNEnvAmount` | mod_pitch (Hz) | ✅ | sustain cutoff ceiling 2927 vs 2976 Hz (1.7 %) | fresh (A10 unverified applies → deliberately unseeded) | none; A11 sustain-folding stays a converter fix (FILTER-ENV-2026-11-27) |
+
+### 2.2 Curve verdicts — anchor proposals exist (journal § consolidated reference)
+
+| Row | Parameter BF → IR | Qty | Worst deviation @region | Provenance | Anchor/action |
+|---|---|---|---|---|---|
+| F3 | F1/F2 Cutoff parallel → `FilterNCutOff` | pitch | raw 32 exact; raw 48 +48 cent (bf rings above the semitone-step claim); method-limited ≥ raw 80 (ring below note on both) | imported (calib 200–205, 2026-11-14) + spot | low-end bf anchor; two-peak (ring vs note) estimator extends range |
+| F5 | Resonance → `FilterNReso` | level | +6.0 dB @32 (IR compresses low end); ≤0.5 dB ≥64 | imported (self-osc threshold 113) + fresh | low-end boost anchor (norm(raw/80) class) |
+| F7 | Unisono Detune → `UnisonoDetune`(+Spread) | mod_pitch | 31 % @16, 20 % @32, 46 % @64, 15 % @127 | fresh (0.6.8 joint mapping) | low-detune boost anchor |
+| T3 | AmpEnv Release → `AmpEnvRelease` | time | ratio 0.43 @64 — IR ~2× too fast (0.298/0.836 vs 0.127/0.460 s) | fresh | release anchor curve (still `norm()`) |
+| T6 | LFO Speed → `LfoNSpeed` | rate | IR 2–4× too slow (raw 40: 2.63 vs 1.09 Hz) | imported (LFO-2026-11-21-A7) + fresh | implement the Hz bridge — anchors in the journal (A7 curves) |
+| L1 | Mixer Osc Levels → `OscNVol` | level | 1.7 dB @96 (normalized) | fresh | none urgent |
+| L2 | Amplifier Volume → `MainVolume` | level | 7.8 dB @32 — IR scale ~2× compressive | fresh | anchor curve |
+| L3 | RingMod → `RingmodOsc12` | level | 6.0 dB @0 — IR slope ~half | fresh | anchor curve |
+| M1 | Matrix→Pitch → Constant→`Osc1 Pitch` | mod_pitch | ratio 0.05 @77 — `amt_bipolar` (÷254) compresses 3–10×; bf top tracker-capped at 75 semi | imported (MATRIX_PITCH_CAL 2026-11-21, IR axis) + fresh | divisor/anchor calibration |
+| M2 | LFO→Pitch depth → matrix | mod_pitch | ≤ raw 112 stands (43 cents @112); 120/127 tracker-limited (25 cents) | imported (LFO-PITCH-CALIB 2026-11-26, A8) + fresh incl. IR 0.80–1.00 | anchor ≤112; top documented estimator-open |
+| M3 | LFO→Cutoff depth → matrix | mod_cutoff | bf 43.5 dB @127 vs IR 9.6–13.8 dB falling at 0.80–1.00 (top open) | imported (LFO-CUTOFF-CALIB 2026-11-26, A9) + fresh | anchor ≤0.75; top end open |
+| M5 | PWM → `WF2 Warp` | mod_cutoff | warp depth 5.5× (raw 0) to 9× (raw 127) weaker at the extremes; V-bottom flag is sub-dB noise | fresh (A1 pre-QUIR-fix → deliberately unseeded) | warp-amount anchor |
+| M6 | Pulsewidth → `OscNWaveformPW` | level | 12.3 dB mid-range even/odd deviation; endpoints match (square ↔ evens vanish); 0.25≡0.75 mirror = physics | fresh | byte-aligned mapping stands; timbre deviation documented |
+| M7 | AmpMod → matrix→`Volume` | level | mid positions agree; IR saturates ~10.4 dB, bf reaches 69 dB @127 | fresh | tremolo anchor curve |
+| L8 | ReverbMix → `ReverbGain` | level | 2.4 dB @32 — mix mapping good; decay slope IR −11.4 vs bf −8.6 dB/s (IR ~30 % faster) | fresh (A3 seeds retracted: protocol mismatch) | mix stands; `ReverbTime` anchor curve |
+
+### 2.3 Open rows — estimator or setup limitations (no mapping verdict yet)
+
+| Row | Parameter BF → IR | Limitation | Provenance | Next step |
+|---|---|---|---|---|
+| F4 | F2 Cutoff serial → `DigiFormerAmount` | bf serial chain did not engage in the isolation (peak = input sine everywhere) | fresh | fix serial isolation context (F2 enable/type/routing bytes), re-measure |
+| F6 | Filter Keytrack → `FilterNKeytrack` | centroid regime; raw ≥96 diverges −65 %, raw 0 identical | fresh | re-measure at cutoff ≈ 2×f0 (measurable regime) |
+| T1/T2/T4 | AmpEnv Attack/Decay, FilterEnv times | estimator implausible (T1 non-monotone; T2 all-nan bf; T4 irr ~4.6 s constant) | fresh (T1/T2 tainted re-measure) | offline npz debugging, then re-measure |
+| T7 | LFO Fade → `LfoNAttack/LfoNDecay` | 0.300 s constant = first-window artifact | fresh (tainted re-measure) | offline npz debugging |
+| T8 | Clocked LFO → `LfoNSync/SyncRatio` | rates measured but non-monotone @106 | fresh | re-check with keep_raw |
+| T9 | Delay time (FX2 p4) | bf "constant 0.054 s" = fundamental-period artifact (session 4: echo_spacing on a held tone returns f0's period) | fresh | re-measure with short notes (discrete bursts) or the step-edge estimator |
+| L5 | AmpVelo → Vel→Volume | velocity artifact suspected on both devices | fresh | re-measure keep_raw + randomized velocity order |
+| L6 | FilterVelo → `FilterNVeloAmount` | param shows no effect in the isolation context | fresh | re-check the param context |
+| L7 | ChorusSpeed → `ChorusSpeed` | AM-rate estimator ceiling ~16 Hz (both devices); mid-band matches (16.5 vs 15.0 Hz @0.5) | fresh | norm() plausible in band; spectral-sideband estimator for the top |
+| M8 | Pan → matrix→`Filter1 Pan` | polarity question: bf +21.6 dB lean at NEUTRAL amount, direction apparently inverted vs IR, asymmetric swing (+73/−42) | fresh (Test E is a cos — no position data importable) | known-pan factory-patch follow-up BEFORE any convert change (candidates: convert sign, L/R wiring 3/4, pan-mod neutral ≠ 64) |
+
+### 2.4 Not measured
+
+| Row | Parameter | Status |
 |---|---|---|
-| Osc detune → `OscNFinePitch` | ±203 cent per norm unit, divisor 127 | PROFILING-INIT, 2026-11-21 |
-| Filter cutoff → `FilterNCutOff`/`DigiFormerAmount` | Hz bridge: Blofeld semitone steps, 440 Hz @ raw 64; Iridium log10 f = 0.9117 + 3.387·norm | calib 200–205, 2026-11-14 |
-| Filter resonance → `FilterNReso` | self-oscillation threshold raw 113 → 1.0 | manual + verified |
-| Glide rate → `GlideRate` | time anchors both sides (`GLIDE_BLO_ANCHORS`/`GLIDE_IRR_ANCHORS`) | GLIDE-2026-11-21.md |
-| Envelope attack/decay times | `ENVELOPE_TIME_ANCHORS` (Lin curve, 10–90 % / −20 dB) | 2026-11-22 |
-| Envelope curve enums | RC/Exp/Exp per curve type (factory qpat cross-check) | 0.6.3 |
-| Matrix pitch amount → semi | `MATRIX_PITCH_CAL` (amount → semitones, Constant→Osc1Pitch) | 2026-11-21 |
-| Bipolar matrix full scale | divisor 127 (`bipolar_amount_full`), pan measured at half with /254 | 2026-11-21 |
-| `LfoNDecay` ≠ 0 | 0 kills the LFO output; 1.0 for every converted LFO | E090 measurement, 2026-11-22 |
-| LFO → Pitch depth (small amounts) | `amt_bipolar` (divisor 254) **confirmed correct** for raw 64-80 (ratio 0.98-1.11, direct and matrix identical); above raw 88 the Iridium undershoots (0.52/0.25/0.19), affects 8/200 sounds | LFO-PITCH-CALIB-2026-11-26.md |
+| L9 | FlangerSpeed → `FlangerSpeed` | stretch row, deferred (`--include-stretch`) |
+| L10 | Delay Feed → `DelayFeed` | stretch row, deferred; estimator (`_est_echo_decay`, step-edge) is built and synthetic-tested |
 
-**Measured but not yet implemented** (curves exist, converter still linear):
+### 2.5 Not comparable (documented, not measured)
 
-| Parameter | Status | Source |
+- **Enums, only qualitative:** osc shapes/wavetables, filter types, FX types,
+  drive curves, envelope modes, glide modes.
+- **Architecture-specific, deliberately unconverted:** oscillator FM,
+  modifiers, arpeggiator/pattern (own design:
+  `docs/research/ARPEGGIATOR-DESIGN-2026-11-28.md`), LFO shape, Control W–Z,
+  osc keytrack/bend range, noise colour.
+- **Routing (parallel/serial):** structural, covered by the F3/F4 split.
+
+### 2.6 Former §3 candidates → survey rows (dissolved 2026-12-01)
+
+| Old candidate | Now |
+|---|---|
+| 1 `LfoNSpeed` Hz bridge | T6 measured — anchor data exists, implementation pending (top fix priority) |
+| 2 Clocked LFOs | T8 open |
+| 3 LFO fade semantics | T7 open |
+| 4 Filter Env Amount scale | M4 confirmed; the A11 sustain-folding remains a converter fix (FILTER-ENV-2026-11-27) |
+| 5 Envelope release times | T3 curve — anchor proposal exists |
+| 6 Filter keytrack | F6 open (regime problem) |
+| 7 PWM amount / pulsewidth | M5 (warp 5.5–9× weaker) + M6 (timbre deviation) |
+| 8 AmpVelo | L5 open |
+| 9 Unisono detune/count | F7 curve / F8 borderline-OK (count readback authoritative) |
+| 10 LFO→Pitch depth, large region | M2 — stands ≤112, top tracker-limited |
+| 11 LFO→Cutoff depth, deep region | M3 — anchor ≤0.75, top open (the A9b unblock delivered) |
+| 12 Sustained filter position (A11) | converter fix candidate (not a survey row); scale confirmed by M4 |
+| 13 Drive/FM amounts | L4 broken — see §2.7 |
+| 14 FX parameter scales | L7/L8 (+L9/L10 deferred): chorus speed plausible in band; reverb mix good, `ReverbTime` needs an anchor |
+
+### 2.7 Broken mappings (measured defects, fix-session queue)
+
+| Row | Defect | Fix direction |
 |---|---|---|
-| `LfoNSpeed` | Blofeld raw→Hz and Iridium norm→Hz both measured (raw 40: 2.63 Hz BF vs 1.09 Hz IR); converter still `norm(raw)` | LFO-2026-11-21.md (A7) |
-| LFO fade (→ `LfoNAttack`/`LfoNDecay`) | Blofeld fade is a *rate* (+/-, with delay), Iridium shows no measured fade with the current mapping — semantics unresolved | LFO-2026-11-21.md (A7) |
+| L4 | Filter Drive → `DriveAmount`: IR THD constant −28.5 dB for every value 0.25–1.0 — the verified param does not scale the distortion (on/off only) on OS 4.1.0b2 | investigate what `DriveAmount` actually drives; candidate: per-Former-model amount (A12: no global scalar) |
+| M8 | Pan: polarity/neutral question — **no convert change before the known-pan follow-up** | follow-up first (see §2.3) |
 
 ---
 
-## 3. Calibration candidates (worth measuring, prioritized)
-
-1. **`LfoNSpeed` implementation** — highest value: curves are already measured
-   (A7); the "LFO too strong" ear verdict on A001 (2026-11-26) points at speed,
-   not depth — A001's amounts sit in the range where depth was confirmed
-   correct. Implement the Hz bridge.
-2. **Clocked LFOs** (`LFO n Clocked = 1`, 16/100 bank E sounds) — currently
-   mapped as free rate; needs a tempo-sync measurement (SyncRatio semantics,
-   `LfoNSync`/`SyncRatio` enums from own exports).
-3. **LFO fade semantics** — A7 data exists; needs a follow-up sweep
-   (positive/negative fade × delay) with the depth-profile estimator.
-4. **Filter 1/2 Env Amount** — the scale itself was never measured; 0.6.5
-   (bipolar) was reverted by ear, 0.6.7 is back to `norm(raw)`. A clean
-   init-patch sweep (env amount × cutoff trajectory) would settle it.
-5. **Envelope release times** — attack/decay are anchored; release still maps
-   linearly. Same 10–90 %/−60 dB method as `calib_envelope*`.
-6. **Filter keytrack** (raw 72/96 in many sounds) — never measured on either
-   device.
-7. **PWM amount / Pulsewidth** — matrix rows use a different amount scale;
-   no audio-domain measurement yet.
-8. **AmpVelo (Velocity→Volume)** — `0.5+0.5·norm` was chosen from the bipolar
-   trap, never verified by a velocity sweep.
-9. **Unisono detune / unison count** — unconverted/unmeasured.
-10. **LFO → Pitch depth, large-depth region** (raw > 88): Iridium measures
-    flatter than Blofeld (measured 2026-11-26, ratios 0.52/0.25/0.19 at raw
-    88/96/112); affects 8/200 bank sounds (A003, A037, A048, A051, A071,
-    A072, A099, E042) — a correction curve for amounts > 0.59 would only
-    matter for those.
-11. **LFO → F1/F2 Cutoff depth, deep region** (A9b) — measured 2026-11-26
-    (LFO-CUTOFF-CALIB-2026-11-26.md): mapping confirmed correct up to raw
-    103 (both devices inert); from raw 112 the Iridium undershoots badly
-    (BF 11-42 dB vs IR ~0.3 dB), ~20/200 bank sounds affected. Needs an
-    IR-side amount sweep > 0.75 to build the curve — blocked on A11.
-12. **Sustained filter position / env-amount folding** (A11) — the
-    Iridium Filter1EnvAmount does NOT carry the sustain (measured
-    2026-11-27, FILTER-ENV-2026-11-27.md): A001 sustains BF 2593 Hz vs IR
-    ~1040 Hz. Fold `shift_semi(raw) x sustain` into the static
-    Filter1CutOff (Blofeld anchors exist: +5.4/+12/+23 semi at raw
-    74/80/88); keep EnvAmount for the transient. Includes release
-    behaviour.
-13. **Drive / FM amounts** — unmeasured.
-14. **FX parameter scales** (Effect 1/2 Parameter 1–14) — confirmed gap: only
-    FX *types* are converted, no parameters (A001 chorus → IR defaults;
-    2026-11-26). Start with chorus rate/depth/mix.
-
-When a candidate is measured: move it to §2, implement anchors in
-`qpat_map.py`, reference the research doc, update `TODO_MEASURE.md`.
-
----
-
-## 4. Tooling quick reference
+## 3. Tooling quick reference
 
 | Task | Script / helper |
 |---|---|
+| Survey runner: probe, seed, run `--row X` (resumable), report | `scripts/param_survey.py` (campaign 2026-11-28 → 2026-12-01; sessions 1–4) |
 | Blofeld SNDD → edit buffer + verified readback | `scripts/_measure.py: load_sndd_actual` |
 | Simultaneous capture, CC hygiene | `scripts/_measure.py: capture` |
 | SDATA byte overrides / converted overrides | `scripts/profile_todo_measure.py: with_overrides, overrides_for` |

@@ -7,6 +7,19 @@ Test baseline on Linux without private data: 200 passed / 46 failed / 17 errors.
 All remaining failures come from the missing `dumps/` and `recordings/` data. The full
 suite is run on the measurement machine (item 11).
 
+## Parameter-Survey-Kampagne (2026-11-28 → 2026-12-01, kein Converter-Change)
+
+Messkampagne nach spec `docs/research/superpowers/specs/2026-11-28-param-survey-design.md`
+(35 Zeilen, 4 Hardware-Sitzungen, Runner `scripts/param_survey.py`):
+`CALIBRATE.md` §2 ist jetzt die Mastertabelle (Urteile + Provenance +
+Fix-Session-Queue); Journal mit Sessions 0–4 und konsolidierten
+Anchor-Vorschlägen: `docs/research/PARAM-SURVEY-2026-11-28.md`.
+Bestätigt: F1/F2/T5/M4 (+ F8 Count). Kurven mit Ankern: F3/F5/F7/T3/T6/L1/L2/L3/
+M1–M3/M5–M7/L8. Offen (Schätzer/Setup): F4/F6/T1/T2/T4/T7/T8/T9/L5/L6/L7, M8
+(Pan-Polarität). Kaputt: L4 (DriveAmount skaliert nicht). Kein `qpat_map`-Change
+(Kampagnen-Non-Goal) — deshalb kein Versionsbump; alle Fixes gehen in die
+Fix-Session-Queue (`TODO_MEASURE.md` §0).
+
 ## Release 0.6.7 (2026-11-26)
 
 - **Filter envelope amount reverted to `norm(raw)`** (undoes 0.6.5's

@@ -181,3 +181,133 @@ Session-4 rig lessons:
   ±75 semi (M1), vibrato under-read at raw >112 (M2), cutoff-lock ambiguity at
   the extremes (M3, irr@0.25 outlier in M4) — every extreme region gets an
   explicit estimator-open note instead of a number.
+
+## Consolidated per-row reference (2026-12-01, Task 10)
+
+The fix-session data companion to `CALIBRATE.md` §2: per row the measured
+device-scale curves (bf = Blofeld raw axis, irr = Iridium device axis, takes
+averaged, verified records only) and the **anchor proposal** raw → IR value —
+computed by inverting the irr curve at the bf measure (median-normalized for
+level quantities, side-matched around the neutral for bipolar V rows; values
+at the anchor-curve boundary are marked `(edge)` = the curve must be extended
+before shipping that point). `nan` = below-floor/unmeasurable point. Full raw
+data: `recordings/param_survey/session{1..4}.jsonl` (+ `raw/*.npz`).
+
+### Pitch & filter (session 1)
+
+**F1 Coarse slots** — ✅ 1.65 cent. bf 52..76: 131.0/174.5/247.0/261.5/277.0/392.0/523.0 Hz
+= irr slots 12..36 exactly. Proposal: identity (already shipped).
+**F2 Detune** — ✅ 1.19 cent (±203 cent/unit). bf 0..127: 246.8→277.2 Hz; irr
+0.25/0.5/0.75: 254.1/261.6/269.3 Hz. Proposal: none needed.
+**F3 Cutoff parallel** — 📏. bf: 32:69.5 | 48:179.5 | 64:444.7 | 80:1121 Hz;
+irr: 0.1:18.0 | 0.25:57.5 Hz, then ring drops below the note (method limit
+≥0.5). Proposal: **32→0.265, 48→0.40**; ≥64 needs the two-peak estimator.
+**F4 Cutoff serial** — ⚠️ bf flat 261.5 Hz at every condition (serial chain did
+not engage); irr anchors 0.25:57.5 exist. No proposal until re-measured.
+**F5 Resonance** — 📏 +6.0 dB @32. bf: 0:24.3 | 32:30.2 | 64:35.4 | 80:36.3 |
+96:36.6 | 104:36.6 | 112:36.6 dB; irr: 0.25:24.0 | 0.5:30.2 | 0.75:36.1 |
+0.9:36.2. Proposal: **0→0.263, 32→0.50, 64→0.717**, ≥80 (edge) — low-end
+boost, plateau from 0.72.
+**F6 Keytrack** — ⚠️ all nan in the judged regime (centroid between harmonics).
+Re-measure at cutoff ≈ 2×f0 first.
+**F7 Unisono Detune** — 📏 31 % @16. bf: 0:0.36 | 16:1.39 | 32:2.70 | 64:5.36 |
+127:10.61 Hz; irr: 0.1:0.38 | 0.25:0.67 | 0.5:2.29 | 0.75:5.13 | 1:9.04 Hz.
+Proposal: **16→0.36, 32→0.54, 64→0.76**, 127→>1.0 (edge; 1.0 gives 9.04).
+**F8 Unisono Count** — ✅/📏. Count readback authoritative (2/4/8 v widths
+7.5/8.3/6.5 bf vs 7.8/9.2/9.0 irr — same ballpark; width cannot separate
+counts). Proposal: none (enum).
+
+### Time & rate (session 2)
+
+**T1 Attack** — ⚠️ bf 0..127: 0.86/1.25/2.16/2.98/3.47 s (implausible
+non-monotone in raw 96); irr 0.25/0.5/0.75: 0.00/1.29/3.38. No proposal —
+estimator debugging first.
+**T2 Decay** — ⚠️ all bf nan. No data.
+**T3 Release** — 📏 ratio 0.43 (IR 2× too fast). bf: 0:0.13 | 32:0.17 |
+64:0.83 s (96/127 nan — −60 dB unreached); irr: 0.25:0.08 | 0.5:0.45 s.
+Proposal: **0→0.29, 32→0.31, 64→0.50**, 96/127 open (longer capture).
+**T4 FilterEnv times** — ⚠️ irr ~4.6 s constant at all values (suspect). No
+proposal — debugging first.
+**T5 Glide** — ✅ seed anchors exact: 50/64/70/85 → 0.155/0.592/1.013/2.117 s
+on both. Shipped `GLIDE_*_ANCHORS` stand; fresh spot points underestimate
+(known plateau-detection issue).
+**T6 LFO Speed** — 📏 IR 2–4× too slow. A7 curves are the anchor source (the
+fresh T6 bf axis used a different estimator — estimator-suspect, do not use).
+Proposal from A7: **20→0.247, 30→0.316, 40→0.396, 50→0.467, 60→0.552**,
+70/80→>0.63 (edge — extend the IR sweep). Implement as the Hz bridge.
+**T7 LFO Fade** — ⚠️ constant 0.300 s = estimator first-window artifact. No data.
+**T8 Clocked LFO** — ⚠️ bf non-monotone (96:3.19 | 102:19.57 | 106:7.42 |
+110:11.80 | 114:15.73 | 118:14.99 | 122:6.24 | 126:8.10 Hz); irr sync-ratio
+anchors 16/18/20/22/24: 0.50/1.00/2.00/3.00/5.33 Hz. No proposal — re-check.
+**T9 Delay time** — ⚠️ bf "constant 0.054 s" = the fundamental-period artifact
+(session 4 proved `echo_spacing` on a held tone returns f0's period). Re-measure
+with short notes or `_est_echo_decay`'s step-edge method.
+
+### Level & velocity (session 3)
+
+Level proposals are **median-normalized** (the rig's ~9 dB input-gain offset —
+absolute cross-device dB is meaningless).
+**L1 Osc Levels** — 📏 1.7 dB @96. bf 0..127: −24.6→−15.8 dB; irr 0.25..0.75:
+−32.9→−28.2 dB. Proposal: 64→0.50, 96→0.74, edges below/above the swept irr
+range (extension optional — mapping is marginal-good).
+**L2 MainVolume** — 📏 ~2× compressive. Proposal: **32→0.338, 64→0.463,
+96→0.562, 127→0.649** — clean compressive curve, ship as anchors.
+**L3 RingMod** — 📏 half slope. bf: 0:−22.0 | 32:46.5 | 64:58.5 | 96:65.6 |
+127:70.4 dB; irr: 0.25:34.4 | 0.5:40.5 | 0.75:44.0 — bf's dynamic range
+exceeds the swept irr range at both ends; only 64→0.50 usable. Extend the irr
+sweep (0.1/1.0) for the anchor.
+**L4 Drive** — ❗ IR THD flat −28.5 dB for every DriveAmount 0.25–1.0 (bf
+healthy −92→−17→−14). Not anchorable — investigate the param first.
+**L5 AmpVelo / L6 FilterVelo** — ⚠️ all nan / no effect in isolation.
+Re-measure tasks (keep_raw, randomized velocity order; param context check).
+
+### Mod matrix & FX (session 4)
+
+**M1 Constant→O1 Pitch** — 📏 amt_bipolar (÷254) compresses 3–10×. bf: 64:−0.01 |
+77:0.16 | 90:1.51 | 103:14.0 | 116:75.0 | 127:75.0 semi (top = tracker cap);
+irr: 0:−13.78 | 0.25:−5.95 | 0.375:−1.53 | 0.5:0.00 | 0.625:1.66 | 0.75:6.06 |
+0.8:8.64 | 0.875:13.46 | 0.9:15.36 | 1.0:24.00 semi. Proposal:
+**77→0.512, 90→0.614, 103→0.882**, 116/127→1.0 (edge, tracker-capped bf).
+**M2 LFO→Pitch** — 📏 stands ≤112. bf: 64..112: 0.33→43.1 cents (120/127
+tracker-limited 25.3/25.3); irr: 0.8:30.1 | 0.9:34.5 | 1.0:38.0 cents.
+Proposal: **104→~0.9** (33.0 ↔ 34.5 cents); bf 112 (43.1) → >1.0 (edge);
+bf ≤96 (≤15.7 cents) sits BELOW the swept irr range — extend the IR sweep
+under 0.8 before anchoring the ≤96 region; raw >112 documented open.
+**M3 LFO→Cutoff** — 📏 anchor ≤0.75. bf: 64:0.02 | 88:0.14 | 96:0.61 |
+103:1.48 | 104:3.4 | 112:20.6 | 120:18.8 | 127:43.5 dB; irr: 0.8:13.8 |
+0.9:12.0 | 1.0:9.6 dB (top end falls — saturation/estimator). Proposal:
+bf 43.5 dB is above the swept range → extend the IR sweep below 0.8 before
+anchoring; the ≤103 region stands per A9.
+**M4 Filter Env Amount** — ✅. bf: 64:413.9 | 77:673.4 | 90:2058.8 |
+103:2927.2 Hz (saturated ≥103); irr: 0.5:372.1 | 0.75:2976.1 Hz. Proposal:
+**77→0.53, 90→0.66**, 103+→0.75 (ceiling). (irr@0.25 = 6272 Hz outlier —
+out of judged range, harmonic-lock artifact.)
+**M5 PWM→Warp** — 📏 warp 5.5–9× weaker at the extremes. bf V: 0:2.52 |
+32:0.09 | 64:0.02 | 96:0.09 | 127:2.64 dB; irr V: 0.25:0.47 | 0.5:0.02 |
+0.75:0.30 dB. Anchor: the IR range cannot reach the bf extremes (0.47 dB vs
+2.52) — boost within range and document the ceiling; a warp-scale anchor needs
+an extended IR sweep first.
+**M6 Pulsewidth** — 📏 timbre deviation, endpoints match. bf: 32:0.68 |
+64:1.81 | 96:10.50 | 127:−80.6 dB (square = evens vanish); irr: 0.25:7.14 |
+0.5:−87.9 | 0.75:7.14 dB (0.25 ≡ 0.75 mirror = even-harmonic physics). No
+monotone anchor possible on the even/odd metric; the byte-aligned duty mapping
+stands, deviation documented.
+**M7 AmpMod→Volume** — 📏 IR saturates ~10.4 dB. bf: 64:0.00 | 80:0.04 |
+96:0.68 | 112:9.90 | 127:69–74 dB; irr: 0.25:10.44 | 0.5:0.00 | 0.75:10.33.
+Proposal (side-matched): **112→0.74**; bf 127 (69 dB, near full tremolo) is
+beyond the IR range — anchor the ≤112 region and document the ceiling.
+**M8 Pan** — ❗ polarity question. bf: 0:+73.1 | 64:+21.6 | 127:−42.0 dB;
+irr: 0.25:−66.4 | 0.5:0.06 | 0.75:+66.5 dB (textbook). NO proposal — resolve
+the direction/neutral question first (candidates: convert sign, L/R wiring
+3/4, Blofeld pan-mod neutral ≠ 64).
+**L7 ChorusSpeed** — ⚠️/📏 estimator ceiling ~16 Hz. bf: 0:0.16 | 32:2.96 |
+64:16.5 | 96:12.2 | 127:10.7 Hz; irr: 0.25:3.77 | 0.5:15.0 | 0.75:1.89 Hz.
+Mid-band proposal: **32→0.26, 64→0.50** (2.96↔3.77, 16.5↔15.0 — norm() is
+close there); top needs the sideband estimator.
+**L8 ReverbMix→ReverbGain** — 📏 2.4 dB (mix good). bf: 0:nan (floor guard) |
+32:−45.9 | 64:−37.7 | 96:−33.6 | 127:−33.6 dB; irr: 0.25:−42.2 | 0.5:−37.8 |
+0.75:−35.0 dB. Proposal (median-normalized): **64→0.38, 96/127→0.68** — the
+shipped norm() is close; the real gap is **ReverbTime**: slopes bf −8.6 vs
+irr −11.4 dB/s → time anchor ≈ norm(100)·1.3.
+**L9/L10** — not measured (stretch). L10's estimator (`_est_echo_decay`) is
+synthetic-tested; mind the same release/floor guards when running.

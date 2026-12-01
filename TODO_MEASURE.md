@@ -14,6 +14,50 @@ getrennt (`pulse_amt`, `fx1types`, `reverb`, `unison_detune`, `unison_count`).
 `FX2Type = Off` und für Reverb `FX1Type = Off` — damit ist die alte
 Reverb-Kontamination des FX-Sweeps beseitigt.
 
+## 0. Param-Survey-Kampagne (2026-11-28 → 2026-12-01): Auflösung & Fix-Session-Queue
+
+Der Survey (Mastertabelle: `CALIBRATE.md` §2; Journal mit Sessions 0–4 und
+konsolidierten Anchor-Vorschlägen: `docs/research/PARAM-SURVEY-2026-11-28.md`)
+hat die offenen Punkte dieser Datei gemessen bzw. neu eingeordnet:
+
+- **A1 / PWM** → Zeile M5: Warp-Tiefe am Extrem **5,5–9× schwächer**
+  (quantifiziert, V-Form wie erwartet). Der `amt != 0`-Converter-Punkt unten
+  bleibt Fix-Session-Arbeit (Kampagnen-Non-Goal).
+- **A3 / Reverb** → Zeile L8: Mix-Mapping **gut** (worst 2,4 dB); aber
+  `ReverbTime` braucht eine Kurve (IR-Zerfall ~30 % schneller als BF bei
+  norm(100); Anker ≈ ×1,3).
+- **A7 / LFO-Speed** → Zeile T6: die Hz-Brücke ist die **Top-Fix-Priorität** —
+  Anker aus den A7-Kurven im Journal konsolidiert
+  (raw 20→0,247 · 30→0,316 · 40→0,396 · 50→0,467 · 60→0,552).
+- **A9 / LFO→Cutoff-Mod** → Zeile M3: ≤ raw 103 steht (A9 bestätigt);
+  oberes Ende offen (IR-Sweep > 0,75 erweitern, dort fällt die Kurve).
+- **A10/A11 / Filter-Env-Amount** → Zeile M4: Skala **bestätigt**
+  (Sustain-Cutoff-Deckel 2927 vs 2976 Hz, 1,7 %); die A11-Sustain-Faltung
+  bleibt Converter-Fix (FILTER-ENV-2026-11-27).
+- **Glide** → Zeile T5: bestätigt (Seed-Anker exakt; shipped anchors stehen).
+- **Envelope-Release** → Zeile T3: IR ~2× zu schnell; Anker
+  0→0,29 · 32→0,31 · 64→0,50 (96/127 offen).
+- **Unisono** → Zeile F7 (Kurve; Low-End-Anker 16→0,36 · 32→0,54 · 64→0,76)
+  und F8 (Count readback-authoritativ, keine Audio-Aktion).
+
+**Fix-Session-Queue** (Reihenfolge nach Impact, Anker im Journal §Consolidated):
+
+1. T6 Hz-Brücke implementieren (Anker fertig) — höchster Wert.
+2. L2 MainVolume-Anker (32→0,34 · 64→0,46 · 96→0,56 · 127→0,65).
+3. T3 Release-Anker.
+4. F5/F7 Low-End-Boost-Anker.
+5. M1 `amt_bipolar`-Divisor (Anker 77→0,51 · 90→0,61 · 103→0,88).
+6. M2/M3/M7/M5 Mod-Tiefen-Anker (≤112 bzw. ≤0,75; Deckel dokumentieren).
+7. L8 `ReverbTime`-Anker (~×1,3).
+8. M8 Pan: **Polarity-Follow-up VOR jeder Convert-Änderung** (known-pan
+   Testpatch; Kandidaten: Convert-Vorzeichen, L/R-Belegung 3/4,
+   Pan-Mod-Neutral ≠ 64).
+9. L4 DriveAmount: investigate (OS 4.1.0b2 — param skaliert die Verzerrung
+   nicht).
+10. Schätzer-/Setup-Offene: T1/T2/T4/T7/T8 (npz offline), L5/L6, F6, F4
+    (Seriell-Isolation), T9 (Grundperioden-Artefakt, kurze Noten), L9/L10
+    (stretch, `--include-stretch`).
+
 ## 1. A1 — PWM-Zeile nur für pulsartige Shapes
 
 **Status: negativer Fall und positiver Pulse-Fall gemessen (2026-11-21), bestanden.**
