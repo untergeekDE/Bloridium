@@ -150,7 +150,7 @@ reuse-first classes; tainted older data (T1/T2/T7/F7) was re-measured fresh.
 | F3 | F1/F2 Cutoff parallel → `FilterNCutOff` | pitch | raw 32 exact; raw 48 +48 cent (bf rings above the semitone-step claim); method-limited ≥ raw 80 (ring below note on both) | imported (calib 200–205, 2026-11-14) + spot | low-end bf anchor; two-peak (ring vs note) estimator extends range |
 | F5 | Resonance → `FilterNReso` | level | +6.0 dB @32 (IR compresses low end); ≤0.5 dB ≥64 | imported (self-osc threshold 113) + fresh | low-end boost anchor (norm(raw/80) class) |
 | F7 | Unisono Detune → `UnisonoDetune`(+Spread) | mod_pitch | 31 % @16, 20 % @32, 46 % @64, 15 % @127 | fresh (0.6.8 joint mapping) | low-detune boost anchor |
-| T3 | AmpEnv Release → `AmpEnvRelease` | time | ratio 0.43 @64 — IR ~2× too fast (0.298/0.836 vs 0.127/0.460 s) | fresh | release anchor curve (still `norm()`) |
+| T3 | AmpEnv Release → `AmpEnvRelease` | time | ratio 0.43 @32 (take-spread-limited: takes 0.298/0.046 s); 64 → 0.55; raw ≥96 open | fresh | release anchor curve (still `norm()`); verify raw 32 in the fix session |
 | T6 | LFO Speed → `LfoNSpeed` | rate | IR 2–4× too slow (raw 40: 2.63 vs 1.09 Hz) | imported (LFO-2026-11-21-A7) + fresh | implement the Hz bridge — anchors in the journal (A7 curves) |
 | L1 | Mixer Osc Levels → `OscNVol` | level | 1.7 dB @96 (normalized) | fresh | none urgent |
 | L2 | Amplifier Volume → `MainVolume` | level | 7.8 dB @32 — IR scale ~2× compressive | fresh | anchor curve |

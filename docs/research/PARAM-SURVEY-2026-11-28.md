@@ -223,9 +223,12 @@ counts). Proposal: none (enum).
 non-monotone in raw 96); irr 0.25/0.5/0.75: 0.00/1.29/3.38. No proposal —
 estimator debugging first.
 **T2 Decay** — ⚠️ all bf nan. No data.
-**T3 Release** — 📏 ratio 0.43 (IR 2× too fast). bf: 0:0.13 | 32:0.17 |
+**T3 Release** — 📏 ratio 0.43 @32 (IR 2× too fast). bf: 0:0.13 | 32:0.17 |
 64:0.83 s (96/127 nan — −60 dB unreached); irr: 0.25:0.08 | 0.5:0.45 s.
-Proposal: **0→0.29, 32→0.31, 64→0.50**, 96/127 open (longer capture).
+**Take spread at raw 32: takes 0.298/0.046 s — the 0.17 mean hides it; the
+proposal below is spread-limited, re-verify raw 32 in the fix session.**
+Proposal: 0→0.29, 32→0.31 (spread-limited), 64→0.50, 96/127 open (longer
+capture).
 **T4 FilterEnv times** — ⚠️ irr ~4.6 s constant at all values (suspect). No
 proposal — debugging first.
 **T5 Glide** — ✅ seed anchors exact: 50/64/70/85 → 0.155/0.592/1.013/2.117 s
