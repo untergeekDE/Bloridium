@@ -326,14 +326,25 @@ def iridium_sync_ratio_index(beats: float) -> int:
     return min(range(len(lb)), key=lambda i: abs(lb[i] - t))
 
 
+# M1 (param survey 2026-12-01): the old linear divisor 254 compressed matrix
+# amounts 3-10x (Constant -> Pitch row). Calibrated upper-side anchors for
+# raw >= 64 (77->0.512, 90->0.614, 103->0.882, 116/127->1.0); the lower side
+# mirrors (bipolar around 64 -> 0.5). M2's proposal 104->~0.9 is satisfied by
+# this curve (~0.89). M7: the IR volume-mod saturates at ~10.4 dB, so the top
+# region cannot be matched by amount alone (ceiling documented, CALIBRATE §2).
+AMT_BIPOLAR_ANCHORS = ((64, 0.5), (77, 0.512), (90, 0.614), (103, 0.882),
+                       (116, 1.0), (127, 1.0))
+
+
 def amt_bipolar(raw: int) -> float:
     """Blofeld mod amount (bipolar, center 64 = 0) -> Iridium MatrixAmount 0..1
     centered around 0.5: 64 -> 0.5 (neutral), 127 -> 1.0, 0 -> 0.0.
-    Unlike plain norm() this keeps the center at the neutral point, so
-    wheel/velocity do not fully add up on the Iridium.
-    NOTE: the divisor 254 (i.e. Iridium range = +/-200% at 0/1) is an assumption -
-    calibrate live via audio sweep (plan 2026-11-18)."""
-    return max(0.0, min(1.0, 0.5 + (raw - 64) / 254.0))
+    Unlike plain norm() this keeps the center at the neutral point. The curve is
+    anchor-calibrated (M1, survey 2026-12-01) instead of the old linear /254."""
+    raw = max(0, min(127, int(raw)))
+    if raw >= 64:
+        return _anchor_norm(raw, AMT_BIPOLAR_ANCHORS)
+    return 1.0 - _anchor_norm(128 - raw, AMT_BIPOLAR_ANCHORS)
 
 
 # MatrixAmount -> Pitch-Verschiebung in Halbtönen, gemessen am Iridium 2026-11-21
@@ -429,10 +440,17 @@ def blofeld_cutoff_norm(raw) -> float:
 BLOFELD_RESO_SELF_OSC_RAW = 113.0
 
 
+# F5 (param survey 2026-12-01): the IR compresses the low end (+6.0 dB @ raw 32),
+# so the old linear raw/113 under-mapped it. Anchors boost the low end and
+# plateau at 0.72 from raw ~80 (>=80 was sweep edge). raw >= 113 keeps 1.0 so
+# self-oscillation survives (BLOFELD_RESO_SELF_OSC_RAW above).
+RESO_ANCHORS = ((0, 0.263), (32, 0.50), (64, 0.717), (112, 0.72),
+                (BLOFELD_RESO_SELF_OSC_RAW, 1.0), (127, 1.0))
+
+
 def blofeld_reso_norm(raw) -> float:
-    """Blofeld filter resonance raw 0..127 -> Iridium FilterNReso norm 0..1."""
-    raw = max(0, min(127, raw))
-    return min(1.0, raw / BLOFELD_RESO_SELF_OSC_RAW)
+    """Blofeld filter resonance raw 0..127 -> Iridium FilterNReso norm 0..1 (F5 anchors)."""
+    return _anchor_norm(raw, RESO_ANCHORS)
 
 
 # Envelope time calibration (measured live 2026-11-22 with the clean test patch,
@@ -446,14 +464,78 @@ ENVELOPE_TIME_ANCHORS = {
 }
 
 
-def envelope_time_norm(stage: str, raw) -> float:
-    """Blofeld envelope time raw 0..127 -> Iridium norm (measured anchors)."""
-    anchors = ENVELOPE_TIME_ANCHORS[stage]
-    raw = max(0, min(127, int(raw)))
+def _anchor_norm(raw, anchors, extrapolate_high=False) -> float:
+    """Piecewise-linear anchor table raw -> norm (CALIBRATE.md §1.5 anchor style).
+
+    extrapolate_high: beyond the last anchor continue with the last segment's
+    slope (clamped to 1.0) - for curves whose top end is unmeasured but the
+    direction is known (e.g. T3 release: "lengthen tail for raw >= 96").
+    """
+    raw = float(raw)
+    if raw <= anchors[0][0]:
+        return anchors[0][1]
     for (x0, y0), (x1, y1) in zip(anchors, anchors[1:]):
         if raw <= x1:
-            return y0 + (y1 - y0) * (raw - x0) / max(1, x1 - x0)
+            if x1 == x0:
+                return y1
+            return y0 + (y1 - y0) * (raw - x0) / (x1 - x0)
+    if extrapolate_high and len(anchors) >= 2:
+        (x0, y0), (x1, y1) = anchors[-2], anchors[-1]
+        return min(1.0, y1 + (y1 - y0) * (raw - x1) / max(1, x1 - x0))
     return anchors[-1][1]
+
+
+def envelope_time_norm(stage: str, raw) -> float:
+    """Blofeld envelope time raw 0..127 -> Iridium norm (measured anchors)."""
+    return _anchor_norm(raw, ENVELOPE_TIME_ANCHORS[stage])
+
+
+# ---- Param-survey anchor curves (campaign 2026-11-28..12-01, shipped in 0.7.0) ----
+# Source: CALIBRATE.md §2 master table + journal consolidated per-row reference
+# (docs/research/PARAM-SURVEY-2026-11-28.md); fix queue: TODO_MEASURE.md §0.
+# T6 LFO free speed: norm() was 2-4x too slow; anchors from the A7 curves.
+# Below raw 20 clamped (slowest measured point); above raw 60 extrapolated and
+# clamped to 1.0 (raw 70/80 are edge - the IR sweep must be extended there).
+LFO_SPEED_ANCHORS = ((20, 0.247), (30, 0.316), (40, 0.396), (50, 0.467), (60, 0.552))
+
+
+def lfo_speed_norm(raw) -> float:
+    """Blofeld LFO free speed raw -> Iridium LfoNSpeed norm (T6 anchors)."""
+    return _anchor_norm(raw, LFO_SPEED_ANCHORS, extrapolate_high=True)
+
+
+# L2 MainVolume: the Iridium scale is ~2x compressive vs norm()
+MAINVOLUME_ANCHORS = ((0, 0.0), (32, 0.338), (64, 0.463), (96, 0.562), (127, 0.649))
+
+
+def main_volume_norm(raw) -> float:
+    """Blofeld Amplifier Volume raw -> Iridium MainVolume norm (L2 anchors)."""
+    return _anchor_norm(raw, MAINVOLUME_ANCHORS)
+
+
+# T3 AmpEnv release: the IR was ~2x too fast; raw 96/127 unmeasured (4.5 s capture
+# window) -> extrapolate the tail upward instead of clamping it short.
+AMP_RELEASE_ANCHORS = ((0, 0.29), (32, 0.31), (64, 0.50))
+
+
+def amp_release_norm(raw) -> float:
+    """Blofeld AmpEnv Release raw -> Iridium AmpEnvRelease norm (T3 anchors)."""
+    return _anchor_norm(raw, AMP_RELEASE_ANCHORS, extrapolate_high=True)
+
+
+# F7 Unisono Detune: low-detune boost (bf width 1.39 Hz @ raw 16 vs irr 0.43 Hz
+# @ norm 0.25; raw 127 -> 1.0 = 9.04 Hz, the swept edge)
+UNISON_DETUNE_ANCHORS = ((0, 0.10), (16, 0.36), (32, 0.54), (64, 0.76), (127, 1.0))
+
+
+def unison_detune_norm(raw) -> float:
+    """Blofeld Unisono Detune raw -> Iridium UnisonoDetune / OscNWaveformSpread (F7)."""
+    return _anchor_norm(raw, UNISON_DETUNE_ANCHORS)
+
+
+# L8: the IR reverb decays ~30 % faster than the Blofeld at norm(100)
+# (slopes -11.4 vs -8.6 dB/s) -> ReverbTime = norm(raw) * 1.3, clamped to 1.0.
+REVERB_TIME_FACTOR = 1.3
 
 
 # Iridium oscillator Sync is a CONTINUOUS amount (device UI: 0..36 semitones, the
@@ -679,11 +761,10 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             # Blofeld's inter-oscillator beating (A001: 1.45/2.9 Hz at C4/C5,
             # measured 2026-11-26, docs/research/A001-LFO-2026-11-26.md).
             # The Blofeld only spreads voices in unison mode -> 0.0 otherwise.
-            # Unisono Detune -> spread is UNCALIBRATED (norm() first
-            # approximation; see CALIBRATE.md, calibration candidate).
+            # Unisono Detune -> spread shares the F7 anchor curve (joint mapping)
             n_uni = unison_count(p.get("Allocation/Unisono", 0))
             if n_uni > 1:
-                setp(f"Osc{n}WaveformSpread", norm(p.get("Unisono Detune", 0)),
+                setp(f"Osc{n}WaveformSpread", unison_detune_norm(p.get("Unisono Detune", 0)),
                      f"unison {int(n_uni) + 1} voices")
             else:
                 setp(f"Osc{n}WaveformSpread", 0.0,
@@ -792,7 +873,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     mono = bool(int(alloc_raw) & 1) if isinstance(alloc_raw, (int, float)) else False
     setp("PolyMonoMode", 1.0 if mono else 0.0, "Mono" if mono else "Poly")
     setp("UnisonoCount", unison_count(p.get("Allocation/Unisono", 0)))
-    setp("UnisonoDetune", norm(p.get("Unisono Detune", 0)))
+    setp("UnisonoDetune", unison_detune_norm(p.get("Unisono Detune", 0)))   # F7 anchors
     # The Blofeld has neither a unison pan spread nor a unison delay; the template
     # defaults (pan 0.5, delay 0.25) would delay the Iridium voices (A4).
     setp("UnisonoPan", 0.5, "center (Blofeld has no unison pan)")
@@ -885,7 +966,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     # (filter routing/keytrack/mod mapped above; drive/curve/FM/pan unmapped)
 
     # --- amp ---
-    setp("MainVolume", norm(p.get("Amplifier Volume", 127)))
+    setp("MainVolume", main_volume_norm(p.get("Amplifier Volume", 127)))  # L2 anchors
     setp("LayerVolume", 1.0)
     amp_velo = p.get("Amplifier Velocity", 64)
     if not isinstance(amp_velo, (int, float)):
@@ -897,8 +978,9 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     ae = "Amplifier Envelope"
     for bk, ik in (("Attack", "AmpEnvAttack"), ("Decay", "AmpEnvDecay"),
                    ("Sustain", "AmpEnvSustain"), ("Release", "AmpEnvRelease")):
-        value = (envelope_time_norm(bk.lower(), p[f"{ae} {bk}"])
-                 if bk in ("Attack", "Decay") else norm(p[f"{ae} {bk}"]))
+        value = (envelope_time_norm(bk.lower(), p[f"{ae} {bk}"]) if bk in ("Attack", "Decay")
+                 else amp_release_norm(p[f"{ae} {bk}"]) if bk == "Release"   # T3 anchors
+                 else norm(p[f"{ae} {bk}"]))
         setp(ik, value, f"{p[f'{ae} {bk}']} raw")
 
     # --- env 3/4 -> FreeEnv1/2 ---
@@ -933,9 +1015,9 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             beats = blofeld_lfo_clock_beats(raw)
             idx = iridium_sync_ratio_index(beats)
             setp(f"Lfo{n}SyncRatio", float(idx), f"{beats:.2f} beats")
-            setp(f"Lfo{n}Speed", norm(raw))
+            setp(f"Lfo{n}Speed", norm(raw))      # clocked: free-speed axis unused (T8 open)
         else:
-            setp(f"Lfo{n}Speed", norm(raw))
+            setp(f"Lfo{n}Speed", lfo_speed_norm(raw))   # T6 Hz-bridge anchors
         shape = p.get(f"LFO {n} Shape")
         if isinstance(shape, str) and shape in BLO_LFO_SHAPE_TO_IRIDIUM:
             setp(f"Lfo{n}Shape", BLO_LFO_SHAPE_TO_IRIDIUM[shape], shape)
@@ -1207,7 +1289,8 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             # whose bipolar amount could not reach a partial mix (A3).
             # Reverb params (spec 5.9): p2 Shape -> Color, p3 Decay -> Time.
             setp("ReverbColor", norm(p.get(f"Effect {n} Parameter 2", 0)))
-            setp("ReverbTime", norm(p.get(f"Effect {n} Parameter 3", 0)))
+            # L8: IR reverb decays ~30 % faster -> time anchor norm(raw) * 1.3
+            setp("ReverbTime", min(1.0, REVERB_TIME_FACTOR * norm(p.get(f"Effect {n} Parameter 3", 0))))
             setp("ReverbGain", norm(p.get(f"Effect {n} Mix", 0)),
                  f"Reverb mix {norm(p.get(f'Effect {n} Mix', 0)):.2f}")
         if t == "Clk.Delay":

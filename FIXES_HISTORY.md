@@ -41,6 +41,26 @@ Fix-Session-Queue (`TODO_MEASURE.md` §0).
   ArpStepLength table, ArpOn-load semantics, gate/duty-cycle bridge, ROM pattern
   bridge, TimeBpm scale/side effects — Phase 2 (§4) waits for those measurements.
 
+**Survey anchor curves (fix queue TODO_MEASURE.md §0 items 1-7, from the param-survey
+campaign 2026-11-28..12-01; anchors: CALIBRATE.md §2 / journal consolidated reference):**
+- T6 LFO free speed: `lfo_speed_norm` anchors 20→0.247 … 60→0.552 (norm() was 2-4x too
+  slow in Hz); >60 extrapolated, ≤20 clamped. Clocked LFOs unchanged (T8 open).
+- L2 MainVolume: `main_volume_norm` (IR scale ~2x compressive): 32→0.338, 64→0.463,
+  96→0.562, 127→0.649.
+- T3 AmpEnv release: `amp_release_norm` 0→0.29, 32→0.31, 64→0.50, tail extrapolated
+  (IR was ~2x too fast; 96/127 unmeasured). Filter/free env releases stay norm() (T4 open).
+- F5 resonance: `blofeld_reso_norm` low-end boost anchors 0→0.263, 32→0.50, 64→0.717,
+  plateau 0.72 from ~80; self-oscillation kept at raw ≥ 113 → 1.0.
+- F7 unison detune: `unison_detune_norm` 0→0.10, 16→0.36, 32→0.54, 64→0.76, 127→1.0,
+  shared by UnisonoDetune and OscNWaveformSpread (joint mapping).
+- M1 matrix amounts: `amt_bipolar` is now the calibrated anchor curve (64→0.5,
+  77→0.512, 90→0.614, 103→0.882, 116/127→1.0; lower side mirrored) instead of the
+  linear /254 that compressed 3-10x. Covers M2 (104→~0.89); M7/M3/M5 ceilings
+  documented (IR volume-mod saturates ~10.4 dB, warp 5.5-9x weaker at the extremes).
+- L8 ReverbTime: `min(1.0, 1.3 * norm(raw))` (IR reverb decays ~30 % faster).
+- Tests: `tests/test_survey_anchors.py` (38 tests) freeze every anchor point.
+  Full suite: 549 passed, 1 skipped.
+
 ## Release 0.6.7 (2026-11-26)
 
 - **Filter envelope amount reverted to `norm(raw)`** (undoes 0.6.5's

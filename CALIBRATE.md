@@ -120,6 +120,14 @@ freezes the anchors, document the measurement in
 
 ## 2. Master table — the parameter survey (2026-11-28 → 2026-12-01)
 
+**Shipped in 0.7.0 (2026-12-01, fix queue TODO_MEASURE.md §0 items 1-7):** the anchor
+proposals of rows T6, L2, T3, F5, F7, M1 and L8 are implemented as anchor curves in
+`bloridium/qpat_map.py` (`lfo_speed_norm`, `main_volume_norm`, `amp_release_norm`,
+`blofeld_reso_norm`, `unison_detune_norm`, `amt_bipolar`, `REVERB_TIME_FACTOR`) and
+frozen by `tests/test_survey_anchors.py`. Rows M2/M3/M5/M7 keep their documented
+ceilings (IR-side saturation / range limits); M8 pan and L4 drive need the hardware
+follow-ups before any convert change.
+
 One row per survey row, measured per §1 by the `param_survey` campaign
 (spec: `docs/research/superpowers/specs/2026-11-28-param-survey-design.md`,
 journal with per-session evidence and curves:

@@ -182,13 +182,14 @@ def test_parallel_routing_f2_stays_filter2_active():
 
 def test_resonance_self_oscillation_calibration():
     # Blofeld self-oscillates above resonance raw 113 (manual); the Iridium starts
-    # at 100 %. Map raw 113 -> 1.0 instead of norm(113)=0.89 so both reach
-    # self-oscillation in the same region. Raw 64 stays proportional.
+    # at 100 %. Raw >= 113 -> 1.0 so both reach self-oscillation in the same region
+    # (kept from the old raw/113 calibration). F5 survey anchors (2026-12-01) boost
+    # the low end instead of the old linear raw/113.
     parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / "dumps/blofeld_sndd_A010_20261108_233057.bin"))
     parsed["params"]["Filter 1 Resonance"] = 64
     parsed["params"]["Filter 2 Resonance"] = 113
     ov, _unmapped = qpat_map.blofeld_to_qpat_params(parsed)
-    assert ov["Filter1Reso"][0] == pytest.approx(64 / 113)
+    assert ov["Filter1Reso"][0] == pytest.approx(0.717)   # F5 anchor
     assert ov["Filter2Reso"][0] == pytest.approx(1.0)
     # beyond the self-oscillation point stays at full resonance
     parsed["params"]["Filter 2 Resonance"] = 127
@@ -244,15 +245,15 @@ def test_filter_types_v14_values(overrides):
 def test_mod_matrix_slots_mapped(overrides):
     # SH Power Mod-Slots: 1: LFO2*Press->Pitch 84, 2: Pressure->O2 Pitch 43,
     # 3: MW->FE Sustain 17, 4: MW->FE Decay 102, 5: Vel->F1 Cutoff 115, 6: Vel->F1 Reso 95
-    # amounts bipolar centered around 0.5: irr = 0.5 + (blo-64)/254
+    # amounts bipolar centered around 0.5: irr = amt_bipolar(blo) (M1 anchors 2026-12-01)
     exp = {
         # slot 1: LFO2*Press -> Pitch is now Src=LFO 2 + Ctrl=AfterTouch (2026-11-21)
-        1: (8.0, 1.0, 0.5 + (84 - 64) / 254),
-        2: (17.0, 3.0, 0.5 + (43 - 64) / 254),    # Pressure(AfterTouch 17) -> Osc2 Pitch
-        3: (14.0, 124.0, 0.5 + (17 - 64) / 254),  # Wheel -> Filt1Env Sustain
-        4: (14.0, 123.0, 0.5 + (102 - 64) / 254), # Wheel -> Filt1Env Decay
-        5: (33.0, 109.0, 0.5 + (115 - 64) / 254), # Velocity -> Filter1 Cutoff
-        6: (33.0, 110.0, 0.5 + (95 - 64) / 254),  # Velocity -> Filter1 Reso
+        1: (8.0, 1.0, qpat_map.amt_bipolar(84)),
+        2: (17.0, 3.0, qpat_map.amt_bipolar(43)),    # Pressure(AfterTouch 17) -> Osc2 Pitch
+        3: (14.0, 124.0, qpat_map.amt_bipolar(17)),  # Wheel -> Filt1Env Sustain
+        4: (14.0, 123.0, qpat_map.amt_bipolar(102)), # Wheel -> Filt1Env Decay
+        5: (33.0, 109.0, qpat_map.amt_bipolar(115)), # Velocity -> Filter1 Cutoff
+        6: (33.0, 110.0, qpat_map.amt_bipolar(95)),  # Velocity -> Filter1 Reso
     }
     for slot, (src, dst, amt) in exp.items():
         assert overrides[f"MatrixSrc{slot}"][0] == src, f"slot {slot} src"
@@ -269,7 +270,7 @@ def test_filter_direct_mod_source_mapped_to_hardwired_slot_21(overrides):
     # (rows 1-16 = Blofeld Mod 1-16, 17-20 = amp-velo/amp-mod/osc-pitch/DF-env; 2026-11-21)
     assert overrides["MatrixSrc21"][0] == 14.0
     assert overrides["MatrixDst21"][0] == 109.0
-    assert overrides["MatrixAmount21"][0] == pytest.approx(0.5 + (111 - 64) / 254)
+    assert overrides["MatrixAmount21"][0] == pytest.approx(qpat_map.amt_bipolar(111))
 
 
 def test_amp_velocity_maps_to_velocity_volume_slot(overrides):
@@ -361,7 +362,7 @@ def test_lfo_sync_mapped_with_template_keys():
     assert ov["Lfo2SyncRatio"][0] == 0.0
     # 72 bars = 288 beats -> next index ~4 (256 beats)
     assert ov["Lfo1SyncRatio"][0] in (3.0, 4.0)
-    assert ov["Lfo3Speed"][0] == pytest.approx(30 / 127)
+    assert ov["Lfo3Speed"][0] == pytest.approx(qpat_map.lfo_speed_norm(30))  # T6
     # Ringmod key is called RingModOsc1ToOsc2 in the template
     assert "RingModOsc1ToOsc2" in ov
 
@@ -620,7 +621,7 @@ def test_reverb_fx2_mix_via_reverb_gain_and_params():
     parsed["params"]["Effect 2 Parameter 3"] = 80    # Decay
     ov, unmapped = qpat_map.blofeld_to_qpat_params(parsed)
     assert ov["FX2Type"][1] == "Reverb" and ov["FX2Type"][0] == 6.0   # runtime enum
-    assert ov["ReverbTime"][0] == pytest.approx(80 / 127)
+    assert ov["ReverbTime"][0] == pytest.approx(min(1.0, 1.3 * 80 / 127))  # L8 anchor ×1.3
     assert ov["ReverbColor"][0] == pytest.approx(100 / 127)
     assert ov["ReverbGain"][0] == pytest.approx(64 / 127)
     assert not any(k.startswith("MatrixDst") and ov[k][1] == "FX2 DryWet" for k in ov)
@@ -914,7 +915,7 @@ def test_a007_osc_pwm_mapped_to_wf_warp_rows_ge_21():
     by_dst = {r["Dst"][0]: r for r in pwm.values()}
     assert by_dst[49.0]["Src"][0] == 8.0   # WF2 Warp <- LFO 2
     assert by_dst[80.0]["Src"][0] == 9.0   # WF3 Warp <- LFO 3
-    assert by_dst[49.0]["Amount"][0] == pytest.approx(0.5 + (3 - 64) / 254)   # amt 3
+    assert by_dst[49.0]["Amount"][0] == pytest.approx(qpat_map.amt_bipolar(3))   # amt 3
     assert 18.0 not in by_dst
     assert any("Ignored: Osc 1 PWM" in u for u in un)
 
@@ -1052,7 +1053,7 @@ def test_waveform_spread_follows_unison_state():
     # Template WaveformSpread (0.25/0.356/0.38) fattened every converted osc
     # into a 4-voice cluster and drowned the Blofeld's inter-oscillator
     # beating (A001: 1.45/2.9 Hz, measured 2026-11-26). Poly/mono -> 0.0,
-    # unison -> norm(Unisono Detune) (uncalibrated first approximation).
+    # unison -> unison_detune_norm(Unisono Detune) (F7 anchors, 2026-12-01).
     a001 = bd.parse_sndd((REPO / "dumps/banks/A/A001.bin").read_bytes())  # poly
     ov, _ = qpat_map.blofeld_to_qpat_params(a001)
     assert ov["Osc1WaveformSpread"][0] == 0.0
@@ -1061,7 +1062,7 @@ def test_waveform_spread_follows_unison_state():
     a005 = bd.parse_sndd((REPO / "dumps/banks/A/A005.bin").read_bytes())  # unison 2
     raw = int(a005["params"]["Unisono Detune"])
     ov5, _ = qpat_map.blofeld_to_qpat_params(a005)
-    assert ov5["Osc1WaveformSpread"][0] == pytest.approx(raw / 127)
+    assert ov5["Osc1WaveformSpread"][0] == pytest.approx(qpat_map.unison_detune_norm(raw))
 
 
 def test_poly_mono_mode_follows_allocation_bit():

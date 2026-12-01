@@ -83,7 +83,7 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 |---|---|---|---|---|
 | 57 | Glide Rate | GlideRate | 🟡 approximation | equal-time via measured anchors (Block 5): raw 50/64/70 -> 0.32/0.59/0.79, >=85 clamps to 1.0; Blofeld max ~5 s vs Iridium ~1.6 s |
 | 58 | Allocation/Unisono | UnisonoCount + UnisonoDetune + neutral Pan/Delay | 🟡 approximation | bitfield `0uuu000a` (spec 4.10): count = bits **4–6** (fixed 2026-11-21, A4); Pan 0.5 / Delay 0.0 because the Blofeld has neither |
-| 59 | Unisono Detune | UnisonoDetune | ✅ direct | norm |
+| 59 | Unisono Detune | UnisonoDetune + OscNWaveformSpread | 🟡 approximation | F7 anchor curve 2026-12-01 (0→0,10 · 16→0,36 · 32→0,54 · 64→0,76 · 127→1,0) — low-detune boost |
 | 61 | Mixer Osc 1 Level | OscNVol | ✅ direct | norm raw/127 |
 | 62 | Mixer Osc 1 Balance | OscNDestination (serial) / FilterLevel+Filter2Level (parallel) | 🟡 approximation | F1/F2 share: seriell 2…22 (`OscNDestination`), parallel global über die Filter-Level; per-Osc-Anteil in Parallel-Schaltung nicht darstellbar. Pan bleibt center. **Test E 2026-11-21:** L/R-Bild bleibt zentriert |
 | 63 | Mixer Osc 2 Level | OscNVol | ✅ direct | norm raw/127 |
@@ -102,7 +102,7 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 |---|---|---|---|---|
 | 77 | Filter 1 Type | Filter12Type | 🟡 approximation | Enum table v14; Notch/Comb -> BP approximation |
 | 78 | Filter 1 Cutoff | Filter1CutOff | ✅ direct | norm; device: no CC (only qpat/CC0 via .mimap) |
-| 80 | Filter 1 Resonance | Filter1Reso | 🟡 approximation | calibrated `raw/113` clamp (Blofeld self-oscillation >113 -> Iridium 1.0); curve still approximate, cos mismatch 0.06–0.44 |
+| 80 | Filter 1 Resonance | Filter1Reso | 🟡 approximation | F5 anchor curve 2026-12-01 (0→0,263 · 32→0,50 · 64→0,717, Plateau 0,72 ab ~80); self-osc ≥113 → 1.0 kept |
 | 81 | Filter 1 Drive | FX1 Drive (DriveAmount/Gain/DryWet) | 🟡 approximation | insert drive: `DriveDryWet=1.0`, `DriveAmount=norm(drive)`, curve -> DriveType |
 | 82 | Filter 1 Drive Curve | DriveType | 🟡 approximation | Tube/Pickup/PNP; other Blofeld curves -> PNP |
 | 86 | Filter 1 Keytrack | Filter1Keytrack | ✅ direct | norm(raw); **Test E (2 Noten, 2026-11-21): cos 0,86, teilweise** — bei 0 % weicht die Wirkung ab |
@@ -136,7 +136,7 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 
 | SDATA | Blofeld parameter | Iridium qpat target | Status | Deviation / Notes |
 |---|---|---|---|---|
-| 121 | Amplifier Volume | MainVolume | ✅ direct | norm |
+| 121 | Amplifier Volume | MainVolume | 🟡 approximation | L2 anchor curve 2026-12-01 (IR scale ~2× compressive): 32→0,338 · 64→0,463 · 96→0,562 · 127→0,649 |
 | 122 | Amplifier Velocity | Matrix-Slot Velocity->Volume (AmpVeloAmount=0) | 🟡 approximation | AmpVelo barely works on the device; Vel->Volume in matrix. **Test E: bei Amount 0 ist der Iridium 2,5× anschlagempfindlicher** (I 6,1 / B 2,4, cos 0,97) |
 | 123 | Amplifier Mod Source | Matrix-Slot -> Volume | 🟡 approximation | 2026-11-18: extra matrix slot (A008 AmpEnv, others LFO3) |
 | 124 | Amplifier Mod Amount | MatrixAmount | 🟡 approximation | amt_bipolar |
@@ -147,7 +147,7 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 |---|---|---|---|---|
 | 128 | Effect 1 Type | FX1Type | 🟡 approximation | Enum v14; Triple FX -> Chorus; watch enum shift (v8/v14/v15, enum scan) |
 | 129 | Effect 1 Mix | DryWet key of the MAPPED type | ✅ direct | 2026-11-18: by type not slot (Chorus->ChorusDryWet, Delay->DelayDryWet, Phaser/Flanger/Drive likewise; **Reverb -> ReverbGain**, A3 2026-11-21) |
-| 130-143 | Effect 1 Parameter 1-14 | per-FX keys | 🟡 approximation | 2026-11-18 per spec 5.2-5.9: Chorus Speed/Depth (p1/p2), Flanger +Feedback p5, Phaser +p5/p6 Center, Overdrive Drive p2/PostGain p3 -> DriveAmount/DriveGain, Clk.Delay Feedback p5/Cutoff p6/Length p11 -> DelayFeed/DelayHiCut/DelaySync+Sync, Reverb Shape/Decay -> ReverbColor/ReverbTime |
+| 130-143 | Effect 1 Parameter 1-14 | per-FX keys | 🟡 approximation | 2026-11-18 per spec 5.2-5.9: Chorus Speed/Depth (p1/p2), Flanger +Feedback p5, Phaser +p5/p6 Center, Overdrive Drive p2/PostGain p3 -> DriveAmount/DriveGain, Clk.Delay Feedback p5/Cutoff p6/Length p11 -> DelayFeed/DelayHiCut/DelaySync+Sync, Reverb Shape/Decay -> ReverbColor/ReverbTime (Time ×1,3, L8 2026-12-01: IR decay ~30 % faster) |
 | 144 | Effect 2 Type | FX2Type | 🟡 approximation | as FX1 |
 | 145 | Effect 2 Mix | DryWet key of the MAPPED type | ✅ direct | as 129 |
 | 146-159 | Effect 2 Parameter 1-14 | per-FX keys | 🟡 approximation | as 130-143 (Delay: Length p4 free time not mapped; Reverb Shape/Decay -> ReverbColor/ReverbTime) |
@@ -157,7 +157,7 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 | SDATA | Blofeld parameter | Iridium qpat target | Status | Deviation / Notes |
 |---|---|---|---|---|
 | 160 | LFO 1 Shape | - | ❌ unmapped |  |
-| 161 | LFO 1 Speed | LfoN Speed/Sync/SyncRatio | 🟡 approximation | Key is called Lfo1Speed (not LFO1Speed!); Sync=1 -> clock index (4.6, bars) -> SyncRatio (beats), else free Speed=norm (unchecked) |
+| 161 | LFO 1 Speed | LfoN Speed/Sync/SyncRatio | 🟡 approximation | Key is called Lfo1Speed (not LFO1Speed!); Sync=1 -> clock index (4.6, bars) -> SyncRatio (beats); free Speed: T6 anchor curve 2026-12-01 (norm() was 2–4× too slow in Hz) |
 | 163 | LFO 1 Sync | Lfo1Sync | ✅ direct | on -> SyncRatio from clock index; else free |
 | 164 | LFO 1 Clocked | - | ❌ unmapped | Global/System/etc. |
 | 165 | LFO 1 Start Phase | - | ❌ unmapped | Global/System/etc. |
@@ -200,7 +200,7 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 | 214 | Amplifier Envelope Sustain | AmpEnv* | ✅ direct | norm |
 | 215 | Amplifier Envelope Decay 2 | - | ❌ unmapped | Global/System/etc. |
 | 216 | Amplifier Envelope Sustain 2 | - | ❌ unmapped | Global/System/etc. |
-| 217 | Amplifier Envelope Release | AmpEnv* | ✅ direct | norm |
+| 217 | Amplifier Envelope Release | AmpEnvRelease | 🟡 approximation | T3 anchor curve 2026-12-01 (0→0,29 · 32→0,31 · 64→0,50; ≥64 extrapoliert) — IR was ~2× too fast |
 | 220 | Envelope 3 Mode | - | ❌ unmapped | Global/System/etc. |
 | 223 | Envelope 3 Attack | FreeEnv1/2* | ✅ direct | norm |
 | 224 | Envelope 3 Attack Level | - | ❌ unmapped | Global/System/etc. |
@@ -240,6 +240,8 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 | 260 | Modifier 4 Constant | - | ❌ unmapped |  |
 
 ## Modulation (16 slots) (SDATA 261-308)
+
+Matrix amounts:  anchor curve (M1, 2026-12-01: 64→0,5 · 77→0,512 · 90→0,614 · 103→0,882 · 116/127→1,0; lower side mirrored) — the old linear /254 compressed 3–10×.
 
 2026-11-18 notes for all rows: src "After Touch" = **17.0** (Poly AT decision, see header); in serial
 routing dst "F2 Cutoff"/"F2 Reson." are remapped to **DF Amount (95)** / **DF Color (96)** (P1-2);

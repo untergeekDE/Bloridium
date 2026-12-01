@@ -42,13 +42,13 @@ hat die offenen Punkte dieser Datei gemessen bzw. neu eingeordnet:
 
 **Fix-Session-Queue** (Reihenfolge nach Impact, Anker im Journal §Consolidated):
 
-1. T6 Hz-Brücke implementieren (Anker fertig) — höchster Wert.
-2. L2 MainVolume-Anker (32→0,34 · 64→0,46 · 96→0,56 · 127→0,65).
-3. T3 Release-Anker.
-4. F5/F7 Low-End-Boost-Anker.
-5. M1 `amt_bipolar`-Divisor (Anker 77→0,51 · 90→0,61 · 103→0,88).
-6. M2/M3/M7/M5 Mod-Tiefen-Anker (≤112 bzw. ≤0,75; Deckel dokumentieren).
-7. L8 `ReverbTime`-Anker (~×1,3).
+1. ✅ T6 Hz-Brücke implementiert (0.7.0: `lfo_speed_norm`, Anker 20→0,247 … 60→0,552; >60 extrapoliert).
+2. ✅ L2 MainVolume-Anker umgesetzt (0.7.0: `main_volume_norm`, 32→0,338 · 64→0,463 · 96→0,562 · 127→0,649).
+3. ✅ T3 Release-Anker umgesetzt (0.7.0: `amp_release_norm`, 0→0,29 · 32→0,31 · 64→0,50; ≥64 extrapoliert — 96/127 offen).
+4. ✅ F5/F7 umgesetzt (0.7.0: `blofeld_reso_norm` F5-Anker + Plateau 0,72, Self-Osc ≥113 → 1.0; `unison_detune_norm` F7-Anker, auch OscNWaveformSpread).
+5. ✅ M1 umgesetzt (0.7.0: `amt_bipolar` Anker-Kurve 64→0,5 · 77→0,512 · 90→0,614 · 103→0,882 · 116/127→1,0; untere Seite gespiegelt).
+6. 🟡 M2/M3/M7/M5: M2 durch die M1-Kurve abgedeckt (104→≈0,89); M7/M3/M5 Deckel dokumentiert (CALIBRATE.md §2, IR-Sättigung ~10,4 dB / Warp 5,5–9× schwächer); Top-Ends brauchen erweiterte IR-Sweeps.
+7. ✅ L8 umgesetzt (0.7.0: `ReverbTime = min(1.0, 1.3 * norm(raw))`).
 8. M8 Pan: **Polarity-Follow-up VOR jeder Convert-Änderung** (known-pan
    Testpatch; Kandidaten: Convert-Vorzeichen, L/R-Belegung 3/4,
    Pan-Mod-Neutral ≠ 64).
