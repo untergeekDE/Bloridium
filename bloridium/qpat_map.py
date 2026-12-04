@@ -366,12 +366,20 @@ def iridium_sync_ratio_index(beats: float) -> int:
 AMT_BIPOLAR_ANCHORS = ((64, 0.5), (77, 0.512), (90, 0.614), (103, 0.882),
                        (116, 1.0), (127, 1.0))
 
-# A/B 2026-12-02 (E001/200, E050/249, E086/285): the converter hardcoded both
+# A/B 2026-12-02 (E001/200, E002/201, E086/285): the converter hardcoded the
 # "scaling" knobs of a matrix row at full. Live comparison against the Blofeld
-# showed both systematically too strong:
-MATRIX_CTRL_AMOUNT = 0.25     # matrix Ctrl rows (LFOx*MW/Press products): 100% -> 25%
+# showed them systematically too strong, and the ctrl amount turned out to be
+# BIPOLAR-centered on the Iridium (factory qpats: Wheel-ctrl rows cluster at
+# 0.5 = 0% 'reserved' and 0.54..0.73 = +8..+46%; the v15 default is 0.5):
+MATRIX_CTRL_AMOUNT = 0.375    # matrix Ctrl rows: user ear 2026-12-02 - display -25%
+                             # (0.25 in 0.7.1 read -50%; audibly |25%| is the target)
 WF_WARP_AMOUNT_SCALE = 0.25  # WF{n} Warp rows: bipolar amount compressed to 1/4
                              # around the 0.5 center (E001: 96% display -> 24%)
+WHEEL_SRC_AMOUNT_SCALE = 0.25
+# Rows with Wheel as the SOURCE: the M1 amount curve (calibrated Constant ->
+# Pitch) over-blows them ~4x (E001 @ slot 200: Wheel->F1/F2 Cutoff raw 18 showed
+# -89%, ear verdict -22% = quarter deviation). User decision 2026-12-02: quarter
+# ALL Wheel rows; WF Warp targets keep the warp scale (no double quartering).
 
 
 def amt_bipolar(raw: int) -> float:
@@ -739,22 +747,30 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         """One Iridium matrix row; ctrl_disp -> MatrixControlN (row 'Ctrl', e.g. Wheel
         for Blofeld LFOx*MW products, 2026-11-21).
 
-        A/B 2026-12-02 (E001/200, E050/249, E086/285): both scalings that the
-        converter hardcoded at "full" were audibly too strong.
-        - Ctrl rows: ControlAmount 1.0 (100%) -> 0.25 (25%); the wheel/pressure
-          scaling of the source was too deep in every converted sound.
+        A/B 2026-12-02 (E001/200, E002/201, E086/285): the scalings the converter
+        hardcoded at "full" were audibly too strong, and MatrixControlAmount is
+        BIPOLAR-centered (0.5 = 0% display; factory Wheel-ctrl rows sit at
+        0.54..0.73, the v15 default is 0.5).
+        - Ctrl rows: ControlAmount 1.0 (+100%) -> 0.375 (-25% display, user ear).
+          (0.7.1 wrote 0.25, which the device shows as -50%.)
         - WF{n} Warp rows (PWM/PW-Wave): the Iridium warp acts many times
           stronger than the Blofeld pulse-width modulation -> compress the
           bipolar amount around the 0.5 center by 0.25 (E001 LFO2->WF1 Warp:
           display 96% -> 24%).
+        - Wheel as the row SOURCE: the M1 pitch-calibrated amount curve
+          over-blows wheel rows ~4x (E001: Wheel->Cutoff raw 18 = -89% display,
+          ear verdict -22%) -> quarter the deviation as well. Warp targets keep
+          the warp scale (no double quartering).
         """
         setp(f"MatrixSrc{slot}", MATRIX_SRC[s_disp], s_disp)
         if ctrl_disp:
             setp(f"MatrixControl{slot}", MATRIX_SRC[ctrl_disp], f"Ctrl {ctrl_disp}")
-            setp(f"MatrixControlAmount{slot}", MATRIX_CTRL_AMOUNT, "25%")
+            setp(f"MatrixControlAmount{slot}", MATRIX_CTRL_AMOUNT, "-25%")
         setp(f"MatrixDst{slot}", MATRIX_DST[d_disp], d_disp)
         if re.fullmatch(r"WF[123] Warp", d_disp):
             amt = 0.5 + WF_WARP_AMOUNT_SCALE * (amt - 0.5)
+        elif s_disp == "Wheel":
+            amt = 0.5 + WHEEL_SRC_AMOUNT_SCALE * (amt - 0.5)
         setp(f"MatrixAmount{slot}", amt)
         setp(f"MatrixOnOff{slot}", 1.0, "Active")
 

@@ -214,7 +214,9 @@ def test_e050_comb_first_f1_comb_moves_to_former_before_filter():
     mw_df = [r for r in rows.values()
              if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
              and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
-    assert mw_df and mw_df[0]["Amount"][0] == pytest.approx(qpat_map.amt_bipolar(101))
+    # Wheel row -> deviation quartered (A/B 2026-12-02); DF rows are NOT warp rows
+    assert mw_df and mw_df[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(101) - 0.5))
     # hard-wired remap: F1 Mod (LFO 1, amt 78) -> DF Amount; F2 Mod (LFO 2, amt 42)
     # -> Filter1 Cutoff (full amount: DF rows are NOT warp-scaled)
     lfo1_df = [r for r in rows.values()
@@ -317,8 +319,9 @@ def test_mod_matrix_slots_mapped(overrides):
         # slot 1: LFO2*Press -> Pitch is now Src=LFO 2 + Ctrl=AfterTouch (2026-11-21)
         1: (8.0, 1.0, qpat_map.amt_bipolar(84)),
         2: (17.0, 3.0, qpat_map.amt_bipolar(43)),    # Pressure(AfterTouch 17) -> Osc2 Pitch
-        3: (14.0, 124.0, qpat_map.amt_bipolar(17)),  # Wheel -> Filt1Env Sustain
-        4: (14.0, 123.0, qpat_map.amt_bipolar(102)), # Wheel -> Filt1Env Decay
+        # slots 3/4 are Wheel rows -> deviation quartered (A/B 2026-12-02, E001)
+        3: (14.0, 124.0, 0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(17) - 0.5)),
+        4: (14.0, 123.0, 0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(102) - 0.5)),
         5: (33.0, 109.0, qpat_map.amt_bipolar(115)), # Velocity -> Filter1 Cutoff
         6: (33.0, 110.0, qpat_map.amt_bipolar(95)),  # Velocity -> Filter1 Reso
     }
@@ -329,8 +332,9 @@ def test_mod_matrix_slots_mapped(overrides):
         assert overrides[f"MatrixOnOff{slot}"][0] == 1.0
     # slot 1 keeps the LFO as row source, After Touch as row Ctrl (MatrixControl)
     assert overrides["MatrixControl1"][0] == 17.0      # Ctrl After Touch
-    # A/B 2026-12-02: ctrl scaling 100% was systematically too strong -> 25%
-    assert overrides["MatrixControlAmount1"][0] == pytest.approx(0.25)
+    # A/B 2026-12-02: ctrl amount is bipolar on the device (0.5 = 0% display);
+    # 0.375 reads -25% (0.7.1's 0.25 read -50%)
+    assert overrides["MatrixControlAmount1"][0] == pytest.approx(0.375)
 
 
 def test_filter_direct_mod_source_mapped_to_hardwired_slot_21(overrides):
@@ -338,7 +342,9 @@ def test_filter_direct_mod_source_mapped_to_hardwired_slot_21(overrides):
     # (rows 1-16 = Blofeld Mod 1-16, 17-20 = amp-velo/amp-mod/osc-pitch/DF-env; 2026-11-21)
     assert overrides["MatrixSrc21"][0] == 14.0
     assert overrides["MatrixDst21"][0] == 109.0
-    assert overrides["MatrixAmount21"][0] == pytest.approx(qpat_map.amt_bipolar(111))
+    # Wheel row -> deviation quartered (A/B 2026-12-02)
+    assert overrides["MatrixAmount21"][0] == pytest.approx(
+        0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(111) - 0.5))
 
 
 def test_amp_velocity_maps_to_velocity_volume_slot(overrides):
@@ -1040,6 +1046,70 @@ def test_e001_lfo2_wf_warp_amount_is_quarter_deviation():
     for r in warp.values():
         assert r["Src"][0] == qpat_map.MATRIX_SRC["LFO 2"]
         assert r["Amount"][0] == pytest.approx(expected)
+
+
+def test_e001_wheel_rows_quartered_and_e002_ctrl_minus25():
+    # A/B finding 2026-12-02 (device, slots 200/201): the M1 amount curve
+    # (Constant->Pitch calibration) over-blows Wheel rows ~4x - E001 Mod1/2
+    # (Wheel -> F1/F2 Cutoff, raw 18) showed -89% and the ear verdict was -22%
+    # = quarter deviation. Ctrl rows: MatrixControlAmount is bipolar-centered
+    # (factory Wheel-ctrl cluster 0.54..0.73, v15 default 0.5); 0.7.1's 0.25
+    # read -50% on the device -> user target -25% = 0.375.
+    # E001: Wheel->Cutoff rows raw 18 -> -22.7%
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E001.bin").read_bytes())
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    rows = _rows(ov)
+    cut = [r for r in rows.values()
+           if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
+           and r.get("Dst", (0.0,))[0] in (qpat_map.MATRIX_DST["Filter1 Cutoff"],
+                                           qpat_map.MATRIX_DST["Filter2 Cutoff"])]
+    assert len(cut) == 2
+    for r in cut:
+        assert r["Amount"][0] == pytest.approx(
+            0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(18) - 0.5))
+        assert (r["Amount"][0] - 0.5) * 200 == pytest.approx(-22.3, abs=0.2)
+    # E002: LFO1*MW -> Pitch (raw 82) = Src LFO 1 + Ctrl Wheel -25%,
+    # row amount itself NOT quartered (the LFO is the source, not the wheel).
+    # TWO rows carry that structure: Mod 1 (raw 82) and the hard-wired
+    # Osc Pitch Source = LFO1*MW (raw 64, neutral).
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E002.bin").read_bytes())
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    rows = _rows(ov)
+    ctrl = [r for r in rows.values()
+            if r.get("Control", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
+            and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Pitch"]]
+    assert len(ctrl) == 2
+    for r in ctrl:
+        assert r["ControlAmount"][0] == pytest.approx(0.375)     # -25% display
+    amounts = sorted(r["Amount"][0] for r in ctrl)
+    assert amounts[0] == pytest.approx(qpat_map.amt_bipolar(64))   # hard-wired row
+    assert amounts[1] == pytest.approx(qpat_map.amt_bipolar(82))   # Mod 1
+    # E003: hard-wired Filter 1 Mod = Mod Wheel raw 111 -> +22.7% (was +90.9%)
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E003.bin").read_bytes())
+    assert parsed["params"]["Filter 1 Mod Source"] == "Mod Wheel"
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    rows = _rows(ov)
+    hw = [r for r in rows.values()
+          if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
+          and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Filter1 Cutoff"]]
+    assert hw and hw[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(111) - 0.5))
+    assert (hw[0]["Amount"][0] - 0.5) * 200 == pytest.approx(22.7, abs=0.2)
+
+
+def test_wheel_to_warp_row_is_not_double_quartered():
+    # Wheel rows with a WF Warp target keep the warp scale (single quartering);
+    # the wheel quarter must not stack on top (0.25 * 0.25 = 1/16 would be wrong).
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A001"]))
+    parsed["params"]["Osc 1 Shape"] = "Pulse"
+    parsed["params"]["Osc 1 PWM Source"] = "Mod Wheel"
+    parsed["params"]["Osc 1 PWM Amount"] = 114
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    warp = [r for r in _rows(ov).values()
+            if r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["WF1 Warp"]]
+    assert len(warp) == 1
+    assert warp[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.WF_WARP_AMOUNT_SCALE * (qpat_map.amt_bipolar(114) - 0.5))
 
 
 def test_pwm_row_only_for_pulse_shapes():

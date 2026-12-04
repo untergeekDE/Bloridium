@@ -20,6 +20,37 @@ M1–M3/M5–M7/L8. Offen (Schätzer/Setup): F4/F6/T1/T2/T4/T7/T8/T9/L5/L6/L7, M
 (Kampagnen-Non-Goal) — deshalb kein Versionsbump; alle Fixes gehen in die
 Fix-Session-Queue (`TODO_MEASURE.md` §0).
 
+## Release 0.7.3 (2026-12-02) — Wheel-Rows geviertelt, Ctrl-Anteil −25 %
+
+**Befund (Gerät, Slots 200/201):** E001 Mod1/2 (Wheel → F1/F2 Cutoff, raw 18)
+standen bei **−89 %** — Ohr-Urteil: ~−22 % ist realistisch. E002 (201) Mod 1
+(LFO1*MW → Pitch): der Ctrl-Anteil zeigte **−50 %**, obwohl 25 % gewünscht war.
+
+- **`MatrixControlAmount` ist bipolar zentriert** (0.5 = 0 % Anzeige; Factory-
+  qpats: Wheel-Ctrl-Cluster bei 0.54–0.73 = +8…+46 %, 276 Zeilen exakt 0.5 =
+  reserviert/inaktiv, v15-Default 0.5). 0.7.1 schrieb 0.25 → Anzeige −50 %.
+  Nutzer-Entscheidung: **0.375 = Anzeige −25 %** (für LFO×Wheel-Zeilen klanglich
+  identisch mit +25 %, nur Phasenumkehr des LFO).
+- **Wheel-SRC-Zeilen geviertelt** (`WHEEL_SRC_AMOUNT_SCALE` = 0.25, Abweichung
+  vom 0.5-Zentrum): die M1-Kurve ist eine Constant→Pitch-Kalibrierung und
+  überbläst Wheel-Rows ~4× (E001: raw 18 → −89 %, Ohr: −22 % = exakt geviertelt).
+  Nutzer-Entscheidung: **alle** Wheel-Rows (Mod-Slots, hard-wired Filter
+  N Mod/FM/Pan, Osc FM, Amp-Mod, Osc Pitch); WF-Warp-Ziele behalten die
+  Warp-Skala (keine Doppelviertelung, Reihenfolge Warp vor Wheel).
+  Umfang: ~240 Wheel-Slot-Rows + 33 hardwired Filter-Mod-Rows + 15 Ctrl-Rows;
+  157 Sounds mit Osc-Pitch-Source LFO1*MW.
+- Ctrl-Zeilen (Src = LFO x) werden NICHT geviertelt — das Rad steckt im
+  Ctrl-Anteil, die Zeile trägt die LFO-Tiefe (E002: Amount bleibt +10 %).
+- Hinweis: In der Optionstabelle wurde E003 (raw 111) fälschlich mit „+91 →
+  +48 %" angegeben; korrekt ist **+90.9 → +22.7 %** (Viertelung der
+  Anzeigeabweichung, konsistent mit dem E001-Anker).
+- Tests: E001 −22.3 %, E002 Ctrl 0.375 + zwei Pitch-Ctrl-Rows (Mod-Slot +
+  hardwired), E003 +22.7 %, Wheel→Warp nicht doppelt geviertelt;
+  Suite 475 passed (5 Umgebungs-Fehler wie gehabt).
+- **Offen:** Wheel→Cutoff-Kurve per Sweep kalibrieren (Faktor 0.25 ist ein
+  Ohr-Anker bei raw 18; A9 war konfundiert); AT-Rows (After Touch als Quelle)
+  haben keinen Anker und bleiben auf der M1-Kurve.
+
 ## Release 0.7.2 (2026-12-02) — DF-Env-Zeile: Amount des abgebildeten Filters
 
 **Befund (E073 @ Iridium-Slot 272, serielle Schaltung):** Die Mod-Pfad-4-Zeile

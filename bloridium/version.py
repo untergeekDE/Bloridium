@@ -5,7 +5,8 @@ Used by pyproject.toml (dynamic version), the CLI (--version), the web app
 imports so the web app can read it without loading the package.
 """
 
-__version__ = "0.7.2"  # 2026-12-02: DF-env row carries the represented filter's env amount (E073; ear anchor +43 -> +76%)
+__version__ = "0.7.3"  # 2026-12-02: Wheel rows quartered + ctrl amount -25% (bipolar param; 0.7.1's 0.25 read -50%)
+# 0.7.2 (2026-12-02): DF-env row carries the represented filter's env amount (E073; ear anchor +43 -> +76%)
 # 0.7.1 (2026-12-02): A/B fixes E001/E050/E086 - ctrl 25%, warp 24%, comb-first routing, noise level sqrt
 # 0.7.0 (2026-12-01): arpeggiator Phase 1 (TODO.md §2) - all arp enum keys always written (P4)
 # 0.6.7 (2026-11-26): filter env amount back to norm(raw) (ear over score)
