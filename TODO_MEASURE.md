@@ -58,6 +58,20 @@ hat die offenen Punkte dieser Datei gemessen bzw. neu eingeordnet:
     (Seriell-Isolation), T9 (Grundperioden-Artefakt, kurze Noten), L9/L10
     (stretch, `--include-stretch`).
 
+**Nachtrag 0.7.1 (2026-12-02):** A/B-Session am Gerät (E001/200, E050/249,
+E086/285) -> vier Converter-Fixes umgesetzt (Ctrl-Zeilen 25 %, WF-Warp-Zeilen
+24 %, Comb-First-Routing für F1 Comb+/Comb-, Noise-Level sqrt-Lift;
+`FIXES_HISTORY.md` § 0.7.1). Offen am Gerät:
+- [ ] E001/E050/E086 neu konvertieren, Upload-Paket frisch stellen und
+      nachmessen (sim_compare / Sweep).
+- [ ] M5-Spannung auflösen: Tiefen-Messung (Warp 5,5–9× schwächer) vs.
+      Ohr-Urteil (Zeilen-Betrag 24 % passt) — erweiterter Warp-Sweep.
+- [ ] A9-Noise-Level-Ankerkurve als Ersatz der sqrt-Näherung
+      (`noise_level_norm`, TODO_FIX A9).
+- [ ] Template-Leak prüfen: `MatrixControlN/ControlAmountN` in Zeilen ohne
+      Ctrl (z. B. Amp-Velo-Slot erbt Control Velocity 0.43 aus dem v8-Template;
+      `apply_to_template` neutralisiert nur Dst/OnOff).
+
 ## 1. A1 — PWM-Zeile nur für pulsartige Shapes
 
 **Status: negativer Fall und positiver Pulse-Fall gemessen (2026-11-21), bestanden.**

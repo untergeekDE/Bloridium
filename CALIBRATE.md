@@ -126,7 +126,10 @@ proposals of rows T6, L2, T3, F5, F7, M1 and L8 are implemented as anchor curves
 `blofeld_reso_norm`, `unison_detune_norm`, `amt_bipolar`, `REVERB_TIME_FACTOR`) and
 frozen by `tests/test_survey_anchors.py`. Rows M2/M3/M5/M7 keep their documented
 ceilings (IR-side saturation / range limits); M8 pan and L4 drive need the hardware
-follow-ups before any convert change.
+follow-ups before any convert change. Follow-up release 0.7.1 (2026-12-02, A/B
+findings E001/E050/E086, not survey rows): matrix Ctrl rows 25 %, WF-Warp row
+amounts 24 %, comb-first routing for F1 Comb+/Comb-, noise level sqrt lift
+(`noise_level_norm`) — see `FIXES_HISTORY.md` § 0.7.1.
 
 One row per survey row, measured per §1 by the `param_survey` campaign
 (spec: `docs/research/superpowers/specs/2026-11-28-param-survey-design.md`,
@@ -166,7 +169,7 @@ reuse-first classes; tainted older data (T1/T2/T7/F7) was re-measured fresh.
 | M1 | Matrix→Pitch → Constant→`Osc1 Pitch` | mod_pitch | ratio 0.05 @77 — `amt_bipolar` (÷254) compresses 3–10×; bf top tracker-capped at 75 semi | imported (MATRIX_PITCH_CAL 2026-11-21, IR axis) + fresh | divisor/anchor calibration |
 | M2 | LFO→Pitch depth → matrix | mod_pitch | ≤ raw 112 stands (43 cents @112); 120/127 tracker-limited (25 cents) | imported (LFO-PITCH-CALIB 2026-11-26, A8) + fresh incl. IR 0.80–1.00 | anchor ≤112; top documented estimator-open |
 | M3 | LFO→Cutoff depth → matrix | mod_cutoff | bf 43.5 dB @127 vs IR 9.6–13.8 dB falling at 0.80–1.00 (top open) | imported (LFO-CUTOFF-CALIB 2026-11-26, A9) + fresh | anchor ≤0.75; top end open |
-| M5 | PWM → `WF2 Warp` | mod_cutoff | warp depth 5.5× (raw 0) to 9× (raw 127) weaker at the extremes; V-bottom flag is sub-dB noise | fresh (A1 pre-QUIR-fix → deliberately unseeded) | warp-amount anchor |
+| M5 | PWM → `WF2 Warp` | mod_cutoff | warp depth 5.5× (raw 0) to 9× (raw 127) weaker at the extremes; V-bottom flag is sub-dB noise | fresh (A1 pre-QUIR-fix → deliberately unseeded) | warp-amount anchor; 0.7.1 ships the A/B ear verdict (row amount 24 %, FIXES_HISTORY) — depth ceiling stays open |
 | M6 | Pulsewidth → `OscNWaveformPW` | level | 12.3 dB mid-range even/odd deviation; endpoints match (square ↔ evens vanish); 0.25≡0.75 mirror = physics | fresh | byte-aligned mapping stands; timbre deviation documented |
 | M7 | AmpMod → matrix→`Volume` | level | mid positions agree; IR saturates ~10.4 dB, bf reaches 69 dB @127 | fresh | tremolo anchor curve |
 | L8 | ReverbMix → `ReverbGain` | level | 2.4 dB @32 — mix mapping good; decay slope IR −11.4 vs bf −8.6 dB/s (IR ~30 % faster) | fresh (A3 seeds retracted: protocol mismatch) | mix stands; `ReverbTime` anchor curve |

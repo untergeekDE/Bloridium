@@ -247,6 +247,20 @@ def bipolar_amount_full(raw: int) -> float:
     return max(0.0, min(1.0, 0.5 + (raw - 64) / 127.0))
 
 
+def noise_level_norm(raw) -> float:
+    """Blofeld "Mixer Noise Level" raw 0..127 -> Iridium OscNVol of the noise osc.
+
+    NOT plain norm(): the Iridium OscVol dB curve is much steeper at the bottom
+    than the Blofeld noise level, so linear norm() made quiet noise practically
+    inaudible (A/B 2026-12-02: E086/285 noise raw 15 -> OSC3 -37 dB, turning it
+    up restored the sound; E050/249 noise raw 25 -> -28 dB). User decision
+    ("moderat anheben"): sqrt lift of the low end - raw 15 -> 0.34, raw 25 -> 0.44.
+    An anchor curve from a proper noise-level sweep (A9, TODO_FIX) can replace this.
+    """
+    raw = max(0, min(127, raw if isinstance(raw, (int, float)) else 0))
+    return math.sqrt(raw / 127.0)
+
+
 # ---- Glide Rate: time calibration (both sides are log-scaled in time) ----
 # Why not plain norm(): Blofeld "Glide Rate" raw 0..127 is NOT linear in time
 # (low values = milliseconds, high = several seconds); the Iridium "GlideRate"
@@ -334,6 +348,13 @@ def iridium_sync_ratio_index(beats: float) -> int:
 # region cannot be matched by amount alone (ceiling documented, CALIBRATE §2).
 AMT_BIPOLAR_ANCHORS = ((64, 0.5), (77, 0.512), (90, 0.614), (103, 0.882),
                        (116, 1.0), (127, 1.0))
+
+# A/B 2026-12-02 (E001/200, E050/249, E086/285): the converter hardcoded both
+# "scaling" knobs of a matrix row at full. Live comparison against the Blofeld
+# showed both systematically too strong:
+MATRIX_CTRL_AMOUNT = 0.25     # matrix Ctrl rows (LFOx*MW/Press products): 100% -> 25%
+WF_WARP_AMOUNT_SCALE = 0.25  # WF{n} Warp rows: bipolar amount compressed to 1/4
+                             # around the 0.5 center (E001: 96% display -> 24%)
 
 
 def amt_bipolar(raw: int) -> float:
@@ -699,12 +720,24 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
 
     def mrow(slot: int, s_disp: str, ctrl_disp: str | None, d_disp: str, amt) -> None:
         """One Iridium matrix row; ctrl_disp -> MatrixControlN (row 'Ctrl', e.g. Wheel
-        for Blofeld LFOx*MW products, 2026-11-21)."""
+        for Blofeld LFOx*MW products, 2026-11-21).
+
+        A/B 2026-12-02 (E001/200, E050/249, E086/285): both scalings that the
+        converter hardcoded at "full" were audibly too strong.
+        - Ctrl rows: ControlAmount 1.0 (100%) -> 0.25 (25%); the wheel/pressure
+          scaling of the source was too deep in every converted sound.
+        - WF{n} Warp rows (PWM/PW-Wave): the Iridium warp acts many times
+          stronger than the Blofeld pulse-width modulation -> compress the
+          bipolar amount around the 0.5 center by 0.25 (E001 LFO2->WF1 Warp:
+          display 96% -> 24%).
+        """
         setp(f"MatrixSrc{slot}", MATRIX_SRC[s_disp], s_disp)
         if ctrl_disp:
             setp(f"MatrixControl{slot}", MATRIX_SRC[ctrl_disp], f"Ctrl {ctrl_disp}")
-            setp(f"MatrixControlAmount{slot}", 1.0, "full")
+            setp(f"MatrixControlAmount{slot}", MATRIX_CTRL_AMOUNT, "25%")
         setp(f"MatrixDst{slot}", MATRIX_DST[d_disp], d_disp)
+        if re.fullmatch(r"WF[123] Warp", d_disp):
+            amt = 0.5 + WF_WARP_AMOUNT_SCALE * (amt - 0.5)
         setp(f"MatrixAmount{slot}", amt)
         setp(f"MatrixOnOff{slot}", 1.0, "Active")
 
@@ -840,7 +873,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             setp(f"Osc{free}Type", OSC_TYPE["Waveform"], "Waveform (noise)")
             setp(f"Osc{free}WaveformShape", 5.0 if white else 4.0,
                  "White Noise" if white else "Pink Noise")
-            setp(f"Osc{free}Vol", norm(noise_level))
+            setp(f"Osc{free}Vol", noise_level_norm(noise_level))
             setp(f"Osc{free}Pan", 0.5, "center (Balance is F1/F2 share, not pan)")
     # (Osc Pitch Source/Amount now mapped as matrix slot -> Pitch, see below)
 
@@ -899,11 +932,6 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         # user decision 2026-11-22: a driven Blofeld 24 dB ladder sounds much closer
         # to the Iridium's saturating 24 dB LP than to the clean one.
         m1 = "24dB sat. LP"
-    if m1:
-        setp("Filter12Type", FILTER12_TYPE[m1], m1)
-        setp("FilterState", 0.0, "Active")
-    else:
-        setp("FilterState", 1.0, "Bypass")  # F1 Bypass (0=Active, 1=Bypass in v14)
     # F2 routing depends on the Blofeld "Filter Routing" (finding HANDOVER 2026-11-14):
     # serial (1): chain F1 -> F2 -> Amp. Iridium: F2 moves into the DigiFormer
     #   (routing 'Filter > Former', filter2 stage 'Off', FilterLink 'Single' -
@@ -913,47 +941,83 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     seriell = p.get("Filter Routing") == 1
     m2 = BLOFELD_FILTER_TO_IRIDIUM.get(f2_label if isinstance(f2_label, str) else "")
     f2_bypass = m2 is None
-    if seriell:
-        if f2_bypass:
-            # F2 Bypass: Former bypass AND Filter2State 'Off' - 'Bypass' alone leaked
-            # the dry signal past F1 (filter "too open"); see FILTER2_STATE above
-            setp("DigiFormerType", DIGIFORMER_TYPE["Bypass"], "Bypass")
-            setp("DigiFormerAmount", 0.0)
+    # Comb-first routing (user A/B finding 2026-12-02, E050 @ slot 249): the Blofeld
+    # comb filters have NO real Filter12Type pendant - the comb models live in the
+    # DigiFormer. When F1 is Comb+/Comb-, the comb therefore moves into the
+    # DigiFormer placed BEFORE Filter 1 (routing 'Former > Filter'), and Filter 1
+    # carries F2's type instead (F2 stage 'Off'). The old mapping (F1 -> '24dB BP'
+    # approximation, DF unused) lost the comb character completely.
+    comb_first = isinstance(f1_label, str) and f1_label in ("Comb+", "Comb-")
+    if comb_first:
+        # Blofeld F1 (the comb) = first chain stage, realized as DigiFormer
+        setp("DigiFormerType", DIGIFORMER_TYPE[f1_label], f1_label)
+        setp("DigiFormerAmount", blofeld_cutoff_norm(p["Filter 1 Cutoff"]))
+        setp("DigiFormerColor", norm(p["Filter 1 Resonance"]))  # approx: reso -> color
+        if m2:
+            # Filter 1 stage = Blofeld F2
+            setp("Filter12Type", FILTER12_TYPE[m2], m2)
+            setp("FilterState", 0.0, "Active")
         else:
-            former = BLOFELD_FILTER2_TO_FORMER.get(f2_label if isinstance(f2_label, str) else "", "Nave LP24")
-            setp("DigiFormerType", DIGIFORMER_TYPE[former], former)
-            setp("DigiFormerAmount", blofeld_cutoff_norm(p["Filter 2 Cutoff"]))  # cutoff -> amount (Hz calibration)
-            setp("DigiFormerColor", norm(p["Filter 2 Resonance"]))  # approx: reso -> color
+            setp("FilterState", 1.0, "Bypass")  # comb only, no F2
         setp("Filter2State", FILTER2_STATE["Off"], "Off")
         setp("FilterLink", FILTER_LINK["Single"], "Single")
-        setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Filter > Former"], "Filter > Former")
+        setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Former > Filter"], "Former > Filter")
     else:
-        setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Parallel"], "Parallel")
-        setp("DigiFormerType", DIGIFORMER_TYPE["Bypass"], "Bypass")
-        setp("DigiFormerAmount", 0.0)
-        if f2_bypass:
+        if m1:
+            setp("Filter12Type", FILTER12_TYPE[m1], m1)
+            setp("FilterState", 0.0, "Active")
+        else:
+            setp("FilterState", 1.0, "Bypass")  # F1 Bypass (0=Active, 1=Bypass in v14)
+        if seriell:
+            if f2_bypass:
+                # F2 Bypass: Former bypass AND Filter2State 'Off' - 'Bypass' alone leaked
+                # the dry signal past F1 (filter "too open"); see FILTER2_STATE above
+                setp("DigiFormerType", DIGIFORMER_TYPE["Bypass"], "Bypass")
+                setp("DigiFormerAmount", 0.0)
+            else:
+                former = BLOFELD_FILTER2_TO_FORMER.get(f2_label if isinstance(f2_label, str) else "", "Nave LP24")
+                setp("DigiFormerType", DIGIFORMER_TYPE[former], former)
+                setp("DigiFormerAmount", blofeld_cutoff_norm(p["Filter 2 Cutoff"]))  # cutoff -> amount (Hz calibration)
+                setp("DigiFormerColor", norm(p["Filter 2 Resonance"]))  # approx: reso -> color
             setp("Filter2State", FILTER2_STATE["Off"], "Off")
             setp("FilterLink", FILTER_LINK["Single"], "Single")
+            setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Filter > Former"], "Filter > Former")
         else:
-            setp("Filter2State", FILTER2_STATE["Active"], "Active")
-            # The v8 template defaults to Boost (1.0), which ignores Cutoff 2 /
-            # Resonance 2. Parallel therefore needs Independent so F2 is audible
-            # at all (A2, profiling 2026-11-21).
-            setp("FilterLink", FILTER_LINK["Independent"], "Independent")
+            setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Parallel"], "Parallel")
+            setp("DigiFormerType", DIGIFORMER_TYPE["Bypass"], "Bypass")
+            setp("DigiFormerAmount", 0.0)
+            if f2_bypass:
+                setp("Filter2State", FILTER2_STATE["Off"], "Off")
+                setp("FilterLink", FILTER_LINK["Single"], "Single")
+            else:
+                setp("Filter2State", FILTER2_STATE["Active"], "Active")
+                # The v8 template defaults to Boost (1.0), which ignores Cutoff 2 /
+                # Resonance 2. Parallel therefore needs Independent so F2 is audible
+                # at all (A2, profiling 2026-11-21).
+                setp("FilterLink", FILTER_LINK["Independent"], "Independent")
     if m2:
         # v14/v15 have a separate Filter2Type; writing only Filter12Type (F1) left
         # F2 on the device default 12dB LP -> "type defekt" in the parallel test.
         setp("Filter2Type", FILTER12_TYPE[m2], m2)
-    setp("Filter1CutOff", blofeld_cutoff_norm(p["Filter 1 Cutoff"]))
-    setp("Filter1Reso", blofeld_reso_norm(p["Filter 1 Resonance"]))
+    if comb_first:
+        # The Filter1 stage holds Blofeld F2: its cutoff/reso/velo/env belong to F2.
+        setp("Filter1CutOff", blofeld_cutoff_norm(p["Filter 2 Cutoff"]))
+        setp("Filter1Reso", blofeld_reso_norm(p["Filter 2 Resonance"]))
+    else:
+        setp("Filter1CutOff", blofeld_cutoff_norm(p["Filter 1 Cutoff"]))
+        setp("Filter1Reso", blofeld_reso_norm(p["Filter 1 Resonance"]))
     setp("Filter2CutOff", blofeld_cutoff_norm(p["Filter 2 Cutoff"]))
     setp("Filter2Reso", blofeld_reso_norm(p["Filter 2 Resonance"]))
     # Env amount stays norm(raw), NOT the bipolar 0.5+0.5*norm variant of 0.6.5:
     # the A/B score preferred bipolar (+8.0), but by ear the filter envelope then
     # opens far too much (user verdict 2026-11-26: 0.6.5 sounds worse). The score
     # rewards spectral brightness, the ear does not. Reverted in 0.6.7.
-    setp("Filter1EnvAmount", norm(p["Filter 1 Env Amount"]))
-    setp("Filter1VeloAmount", norm(p["Filter 1 Env Velocity"]))
+    if comb_first:
+        setp("Filter1EnvAmount", norm(p["Filter 2 Env Amount"]))
+        setp("Filter1VeloAmount", norm(p["Filter 2 Env Velocity"]))
+    else:
+        setp("Filter1EnvAmount", norm(p["Filter 1 Env Amount"]))
+        setp("Filter1VeloAmount", norm(p["Filter 1 Env Velocity"]))
     setp("Filter2EnvAmount", norm(p["Filter 2 Env Amount"]))
     setp("Filter2VeloAmount", norm(p["Filter 2 Env Velocity"]))
     fe = "Filter Envelope"
@@ -1057,14 +1121,20 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     for n in (1, 2, 3):
         bal = (p.get("Mixer Noise Balance", 64) if n == noise_osc
                else p.get(f"Mixer Osc {n} Balance", 0))
-        if seriell:
+        if comb_first:
+            # comb-first chain: DF (Blofeld F1 comb) -> Filter1 (F2). Balance 0 =
+            # all F1 -> enter at the Former (22); 127 = all F2 -> filter only (2).
+            # Roles inverted vs. serial, where F1 sits at the filter end.
+            setp(f"Osc{n}Destination", osc_destination(127 - bal),
+                 f"Balance {bal} (F1 comb = DF before filter)")
+        elif seriell:
             # serial: F1 -> Former (the Former acts as F2) -> destination splits
             setp(f"Osc{n}Destination", osc_destination(bal), f"Balance {bal} (F1/F2)")
         else:
             # parallel: both filters are real; destination stays "all into the
             # filter block", the F1/F2 share is set globally below.
             setp(f"Osc{n}Destination", OSC_DESTINATION["DF 0 Fil 100"], "all into filter")
-    if not seriell:
+    if not seriell and not comb_first:
         bals = []
         for n in (1, 2, 3):
             if p.get(f"Osc {n} Shape") != "off" and p.get(f"Mixer Osc {n} Level", 0) > 0:
@@ -1082,9 +1152,15 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     # Iridium FilterNKeytrack norm 0..1 = -200%..+200% (0.5 = 0%) -> directly norm(raw).
     # ATTENTION: the earlier (kt-64)/64 gave -1..+1 (raw 64 -> 0.0 = "-200%" on the Iridium!)
     # Anchors: Don Solaris pairs raw 64 -> 0.5000, raw 96 -> 0.7500 (norm(96)=0.756).
-    for n in (1, 2):
-        kt = p[f"Filter {n} Keytrack"]
-        setp(f"Filter{n}Keytrack", norm(kt))
+    if comb_first:
+        # the Filter1 stage holds Blofeld F2 -> F2's keytrack there; F1's (comb)
+        # keytrack has no DigiFormer pendant
+        setp("Filter1Keytrack", norm(p["Filter 2 Keytrack"]))
+        setp("Filter2Keytrack", norm(p["Filter 2 Keytrack"]))
+    else:
+        for n in (1, 2):
+            kt = p[f"Filter {n} Keytrack"]
+            setp(f"Filter{n}Keytrack", norm(kt))
 
     # --- modulation/matrix: Blofeld 16 slots -> Iridium matrix slots ---
     slot = 0
@@ -1116,7 +1192,15 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             # Iridium is the WF2 Sync amount - routing it to Osc2 Pitch only detunes
             # the whole oscillator. Ear-matched: Mod FreeEnv1 -> WF2 Sync.
             d_disp = "WF2 Sync"
-        if seriell and not f2_bypass:
+        if comb_first:
+            # comb-first: Blofeld F1 IS the DigiFormer, F2 is the Filter1 stage
+            # -> F1 modulations target the Former, F2 modulations the filter.
+            d_disp = {"Filter1 Cutoff": "DF Amount", "Filter1 Reso": "DF Color",
+                      "Filter1 Pan": "DF Pan",
+                      "Filter2 Cutoff": "Filter1 Cutoff",
+                      "Filter2 Reso": "Filter1 Reso",
+                      "Filter2 Pan": "Filter1 Pan"}.get(d_disp, d_disp)
+        elif seriell and not f2_bypass:
             # P1-2 (ANALYSIS-2026-11-15): in serial mode the audible F2 is the DigiFormer
             # (Filter2State 'Off') -> modulations to F2 must target the Former instead,
             # otherwise they go nowhere (A001 Velocity->F2 Cutoff etc.).
@@ -1138,9 +1222,13 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         if isinstance(src, str) and src != "off":
             hw += 1
             s_disp, ctrl_disp = _resolve_mod_source(p, src)
-            d_disp = "Filter1 Cutoff" if n == 1 else "Filter2 Cutoff"
-            if n == 2 and seriell and not f2_bypass:
-                d_disp = "DF Amount"   # serial: F2 lives in the DigiFormer (P1-2)
+            if comb_first:
+                # comb-first: F1 = DigiFormer, F2 = Filter1 stage
+                d_disp = "DF Amount" if n == 1 else "Filter1 Cutoff"
+            else:
+                d_disp = "Filter1 Cutoff" if n == 1 else "Filter2 Cutoff"
+                if n == 2 and seriell and not f2_bypass:
+                    d_disp = "DF Amount"   # serial: F2 lives in the DigiFormer (P1-2)
             if s_disp:
                 mrow(hw, s_disp, ctrl_disp, d_disp, amt_bipolar(p[f"Filter {n} Mod Amount"]))
             else:
@@ -1192,9 +1280,16 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                     and isinstance(amt, (int, float)) and amt != neutral:
                 hw += 1
                 s_disp, ctrl_disp = _resolve_mod_source(p, src)
-                d_disp = f"Filter{n} {d_base}"
-                if n == 2 and seriell and not f2_bypass:
-                    d_disp = "DF Amount" if d_base == "Cutoff" else "DF Pan"
+                if comb_first:
+                    # comb-first: F1 = DigiFormer, F2 = Filter1 stage
+                    if n == 1:
+                        d_disp = "DF Amount" if d_base == "Cutoff" else "DF Pan"
+                    else:
+                        d_disp = f"Filter1 {d_base}"
+                else:
+                    d_disp = f"Filter{n} {d_base}"
+                    if n == 2 and seriell and not f2_bypass:
+                        d_disp = "DF Amount" if d_base == "Cutoff" else "DF Pan"
                 if s_disp:
                     mrow(hw, s_disp, ctrl_disp, d_disp,
                          bipolar_amount_full(amt) if kind == "Pan" else amt_bipolar(amt))
@@ -1246,7 +1341,8 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     # filter1 gets the env (Filter1EnvAmount above), the DigiFormer (F2 replacement) needs
     # its own matrix slot -- otherwise it stays statically closed (finding 2026-11-14:
     # A001 DF 199 Hz -> serial ~40 dB attenuation at C5 -> Iridium -66 dBFS).
-    if seriell and not f2_bypass:
+    # Comb-first: the DF holds Blofeld F1, which needs the env with F1's amount.
+    if (seriell and not f2_bypass) or comb_first:
         slot += 1
         setp(f"MatrixSrc{slot}", MATRIX_SRC["Filter1 Env"], "Filter1 Env")
         setp(f"MatrixDst{slot}", MATRIX_DST["DF Amount"], "DF Amount")

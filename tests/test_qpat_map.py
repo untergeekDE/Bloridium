@@ -180,6 +180,73 @@ def test_parallel_routing_f2_stays_filter2_active():
     assert "Filter2CutOff" in ov and "Filter2Reso" in ov
 
 
+def test_e050_comb_first_f1_comb_moves_to_former_before_filter():
+    # A/B finding 2026-12-02 (E050 @ Iridium slot 249): Blofeld F1 = Comb-,
+    # F2 = Notch12dB. The comb has no Filter12Type pendant -> it moves into the
+    # DigiFormer BEFORE Filter 1 ('Former > Filter'), and Filter 1 carries F2's
+    # type (Notch -> 24dB BP). The old mapping kept Filter1 as a mere BP
+    # approximation and left the DigiFormer unused ("comb character lost").
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E050.bin").read_bytes())
+    p = parsed["params"]
+    assert p["Filter 1 Type"] == "Comb-"
+    assert p["Filter 2 Type"] == "Notch12dB"
+    ov, _un = qpat_map.blofeld_to_qpat_params(parsed)
+    # the comb (Blofeld F1) sits in the Former BEFORE Filter 1
+    assert ov["FilterFormerRouting"] == (0.0, "Former > Filter")
+    assert ov["DigiFormerType"] == (4.0, "Comb-")
+    assert ov["DigiFormerAmount"][0] == pytest.approx(qpat_map.blofeld_cutoff_norm(p["Filter 1 Cutoff"]))
+    assert ov["DigiFormerColor"][0] == pytest.approx(qpat_map.norm(p["Filter 1 Resonance"]))
+    # Filter 1 stage = Blofeld F2 (Notch approximation), F2 stage off
+    assert ov["Filter12Type"] == (15.0, "24dB BP")
+    assert ov["FilterState"] == (0.0, "Active")
+    assert ov["Filter2State"] == (2.0, "Off")
+    assert ov["FilterLink"] == (0.0, "Single")
+    # cutoff/reso/env of the Filter1 stage come from Blofeld F2
+    assert ov["Filter1CutOff"][0] == pytest.approx(qpat_map.blofeld_cutoff_norm(p["Filter 2 Cutoff"]))
+    assert ov["Filter1Reso"][0] == pytest.approx(qpat_map.blofeld_reso_norm(p["Filter 2 Resonance"]))
+    assert ov["Filter1EnvAmount"][0] == pytest.approx(qpat_map.norm(p["Filter 2 Env Amount"]))
+    assert ov["Filter1Keytrack"][0] == pytest.approx(qpat_map.norm(p["Filter 2 Keytrack"]))
+    # the comb opens with the filter env, too (DF env slot, F1's amount)
+    assert any(v[1] == "DF Amount" and ov[f"MatrixSrc{k[9:]}"][1] == "Filter1 Env"
+               for k, v in ov.items() if k.startswith("MatrixDst"))
+    rows = _rows(ov)
+    # mod remap: Mod Wheel -> F1 Cutoff (Mod 1, amt 101) targets the DF, not Filter1
+    mw_df = [r for r in rows.values()
+             if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
+             and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
+    assert mw_df and mw_df[0]["Amount"][0] == pytest.approx(qpat_map.amt_bipolar(101))
+    # hard-wired remap: F1 Mod (LFO 1, amt 78) -> DF Amount; F2 Mod (LFO 2, amt 42)
+    # -> Filter1 Cutoff (full amount: DF rows are NOT warp-scaled)
+    lfo1_df = [r for r in rows.values()
+               if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["LFO 1"]
+               and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
+    assert lfo1_df and lfo1_df[0]["Amount"][0] == pytest.approx(qpat_map.amt_bipolar(78))
+    lfo2_f1 = [r for r in rows.values()
+               if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["LFO 2"]
+               and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Filter1 Cutoff"]]
+    assert lfo2_f1 and lfo2_f1[0]["Amount"][0] == pytest.approx(qpat_map.amt_bipolar(42))
+    # osc destination: balance 0 = all F1 -> enter at the Former (22)
+    assert ov["Osc1Destination"][0] == pytest.approx(22.0)
+    # the noise osc (slot 3, noise balance 0) enters at the Former as well
+    assert ov["Osc3Destination"][0] == pytest.approx(22.0)
+
+
+def test_e086_noise_osc_level_lifted():
+    # A/B finding 2026-12-02 (E086 @ Iridium slot 285): all Blofeld oscs are off,
+    # the sound is the noise (raw 15). Plain norm(15) = 0.118 -> OSC3 -37 dB on
+    # the device, audibly too quiet ("turning it up restored the sound").
+    # User decision: moderate sqrt lift (raw 15 -> 0.344, raw 25 -> 0.444).
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E086.bin").read_bytes())
+    p = parsed["params"]
+    assert p["Mixer Noise Level"] == 15
+    assert qpat_map.noise_level_norm(15) == pytest.approx(0.344, abs=1e-3)
+    assert qpat_map.noise_level_norm(25) == pytest.approx(0.444, abs=1e-3)
+    assert qpat_map.noise_level_norm(127) == pytest.approx(1.0)
+    ov, _un = qpat_map.blofeld_to_qpat_params(parsed)
+    assert ov["Osc3Type"][0] == qpat_map.OSC_TYPE["Waveform"]   # noise osc
+    assert ov["Osc3Vol"][0] == pytest.approx(qpat_map.noise_level_norm(15))
+
+
 def test_resonance_self_oscillation_calibration():
     # Blofeld self-oscillates above resonance raw 113 (manual); the Iridium starts
     # at 100 %. Raw >= 113 -> 1.0 so both reach self-oscillation in the same region
@@ -262,7 +329,8 @@ def test_mod_matrix_slots_mapped(overrides):
         assert overrides[f"MatrixOnOff{slot}"][0] == 1.0
     # slot 1 keeps the LFO as row source, After Touch as row Ctrl (MatrixControl)
     assert overrides["MatrixControl1"][0] == 17.0      # Ctrl After Touch
-    assert overrides["MatrixControlAmount1"][0] == 1.0
+    # A/B 2026-12-02: ctrl scaling 100% was systematically too strong -> 25%
+    assert overrides["MatrixControlAmount1"][0] == pytest.approx(0.25)
 
 
 def test_filter_direct_mod_source_mapped_to_hardwired_slot_21(overrides):
@@ -709,7 +777,8 @@ def test_noise_on_free_osc3_white():
     ov, un = qpat_map.blofeld_to_qpat_params(parsed)
     assert ov["Osc3Type"][0] == qpat_map.OSC_TYPE["Waveform"]
     assert ov["Osc3WaveformShape"][0] == 5.0               # Colour > 64 -> White Noise
-    assert ov["Osc3Vol"][0] == pytest.approx(40 / 127)
+    # noise level: sqrt lift (A/B 2026-12-02, E086), not plain norm()
+    assert ov["Osc3Vol"][0] == pytest.approx(qpat_map.noise_level_norm(40))
     assert ov["Osc3Pan"][0] == pytest.approx(0.5)          # Balance is NOT pan
     # A043 is parallel -> destination stays "all into filter"; the share is global
     assert ov["Osc3Destination"][0] == pytest.approx(2.0)
@@ -753,7 +822,8 @@ def test_noise_uses_muted_osc_and_noise_mod_dst():
                            "Modulation 2 Amount": 64})
     ov, un = qpat_map.blofeld_to_qpat_params(parsed)
     assert ov["Osc3WaveformShape"][0] == 5.0
-    assert ov["Osc3Vol"][0] == pytest.approx(30 / 127)
+    # noise level: sqrt lift (A/B 2026-12-02, E086), not plain norm()
+    assert ov["Osc3Vol"][0] == pytest.approx(qpat_map.noise_level_norm(30))
     assert ov["MatrixDst1"][1] == "Osc3 Mix"
     # 'Noise Bal.' is the F1/F2 share -> no matrix destination (OscNDestination
     # is not modulatable), so row 2 is not created and the destination is logged.
@@ -864,7 +934,8 @@ def test_modifier_product_lfo2_times_mw_maps_to_src_lfo2_ctrl_wheel():
     assert len(ctrl_rows) == 4  # Mod 10, 11, 12 + Osc Pitch Source (LFO1*MW)
     for r in ctrl_rows:
         assert r["Src"][0] in (7.0, 8.0)          # LFO 1 or LFO 2 as row source
-        assert r["ControlAmount"][0] == 1.0        # full ctrl scaling
+        # A/B 2026-12-02: ctrl scaling 100% -> 25% (systematic finding)
+        assert r["ControlAmount"][0] == pytest.approx(qpat_map.MATRIX_CTRL_AMOUNT)
     assert not any("Modulation 10" in u or "Modulation 11" in u for u in un)
 
 
@@ -915,9 +986,33 @@ def test_a007_osc_pwm_mapped_to_wf_warp_rows_ge_21():
     by_dst = {r["Dst"][0]: r for r in pwm.values()}
     assert by_dst[49.0]["Src"][0] == 8.0   # WF2 Warp <- LFO 2
     assert by_dst[80.0]["Src"][0] == 9.0   # WF3 Warp <- LFO 3
-    assert by_dst[49.0]["Amount"][0] == pytest.approx(qpat_map.amt_bipolar(3))   # amt 3
+    # WF Warp rows: bipolar amount compressed to 1/4 around 0.5
+    # (A/B 2026-12-02: E001 LFO2->WF1 Warp display 96% was too strong -> 24%)
+    assert by_dst[49.0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.WF_WARP_AMOUNT_SCALE * (qpat_map.amt_bipolar(3) - 0.5))
     assert 18.0 not in by_dst
     assert any("Ignored: Osc 1 PWM" in u for u in un)
+
+
+def test_e001_lfo2_wf_warp_amount_is_quarter_deviation():
+    # A/B finding 2026-12-02 (E001 @ Iridium slot 200): Osc1/2 are Pulse with
+    # PWM Source = LFO 2, PWM Amount = 114. amt_bipolar(114) = 0.982 (display
+    # +/-96%) was audibly too strong; the target was 24% -> quarter of the
+    # deviation from the 0.5 center: 0.5 + 0.25*(0.982-0.5) = 0.62 (+/-24%).
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E001.bin").read_bytes())
+    assert parsed["params"]["Osc 1 PWM Amount"] == 114
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    rows = _rows(ov)
+    warp = {r["Dst"][0]: r for r in rows.values()
+            if r.get("Dst", (0.0,))[0] in (qpat_map.MATRIX_DST["WF1 Warp"],
+                                           qpat_map.MATRIX_DST["WF2 Warp"])}
+    assert set(warp) == {qpat_map.MATRIX_DST["WF1 Warp"],
+                         qpat_map.MATRIX_DST["WF2 Warp"]}
+    expected = 0.5 + qpat_map.WF_WARP_AMOUNT_SCALE * (qpat_map.amt_bipolar(114) - 0.5)
+    assert expected == pytest.approx(0.6205, abs=1e-3)   # +/-24% display
+    for r in warp.values():
+        assert r["Src"][0] == qpat_map.MATRIX_SRC["LFO 2"]
+        assert r["Amount"][0] == pytest.approx(expected)
 
 
 def test_pwm_row_only_for_pulse_shapes():

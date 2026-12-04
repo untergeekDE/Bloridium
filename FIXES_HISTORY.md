@@ -20,6 +20,50 @@ M1–M3/M5–M7/L8. Offen (Schätzer/Setup): F4/F6/T1/T2/T4/T7/T8/T9/L5/L6/L7, M
 (Kampagnen-Non-Goal) — deshalb kein Versionsbump; alle Fixes gehen in die
 Fix-Session-Queue (`TODO_MEASURE.md` §0).
 
+## Release 0.7.1 (2026-12-02) — A/B-Befunde E001/E050/E086
+
+Systematische A/B-Befunde am Gerät (E001 @ Slot 200, E050 @ 249, E086 @ 285),
+vom Nutzer nach Gehör eingegrenzt ("CTRL zu hoch, LFO-Stärke zu hoch,
+OSC3-Level zu niedrig, Filter-Routing falsch"):
+
+- **Matrix-Ctrl-Skalierung 100 % → 25 %** (`MATRIX_CTRL_AMOUNT`): jede vom
+  Converter angelegte Ctrl-Zeile (LFOx*MW/Press-Produkte, Modifier-Produkte)
+  stand auf "full" und modulierte am Iridium deutlich zu tief. Betrifft z. B.
+  E050/E086 Osc-Pitch-Source LFO1*MW (Ctrl Wheel).
+- **WF-Warp-Zeilen auf 24 %** (`WF_WARP_AMOUNT_SCALE` = 0.25, Abweichung vom
+  0.5-Zentrum geviertelt): E001 LFO2 → WF1/WF2 Warp (PWM Amount 114, hard-wired
+  PWM-Block) stand bei ±96 % und stimmt bei ±24 %. Gilt systematisch für alle
+  WF{n}-Warp-Ziele (PWM-Block und PW/Wave-Mod-Slots); alle anderen Ziele
+  behalten die volle amt_bipolar-Stärke. Spannung dokumentiert: M5 (Survey)
+  misst die Warp-*Tiefe* an den Extremen 5,5–9× schwächer — die 24%-Regel ist
+  das Ohr-Urteil über den Gesamtsound, nicht das Tiefen-Maß.
+- **Comb-First-Routing**: Ist Blofeld Filter 1 ein Kammfilter (Comb+/Comb-),
+  gibt es keinen Filter12Type-Pendant — der Kammfilter wandert jetzt in den
+  DigiFormer VOR Filter 1 (Routing 'Former > Filter', 0.0), Filter 1 trägt den
+  F2-Typ (E050: Notch12dB → 24dB BP), F2-Stufe 'Off', FilterLink 'Single'.
+  Filter1-Cutoff/Reso/Env/Velo/Keytrack kommen dann von Blofeld F2; F1-Mod-
+  ulationen (Mod-Slots, Filter 1 Mod/FM/Pan, F1-Env-Slot) zeigen auf
+  DF Amount/Color/Pan, F2-Modulationen auf Filter1; die Balance ist invertiert
+  (0 = alles F1 = Former-Eintritt 22). Zuvor: F1 als reine '24dB BP'-
+  Approximation, DigiFormer ungenutzt ("Kammcharakter verloren", E050).
+- **Noise-Level-Anhebung** (`noise_level_norm`, sqrt-Lift): E086 (alle OSC aus,
+  Noise raw 15) lag bei OSC3 −37 dB und war hörbar zu leise ("aufdrehen = OK");
+  E050 (Noise raw 25) bei −28 dB. Nutzer-Entscheidung "moderat anheben":
+  raw 15 → 0.344, raw 25 → 0.444, raw 127 → 1.0. Ersetzbar durch eine
+  A9-Ankerkurve, sobald der Noise-Level-Sweep steht (TODO_FIX A9).
+- Tests: neu `test_e001_lfo2_wf_warp_amount_is_quarter_deviation`,
+  `test_e050_comb_first_f1_comb_moves_to_former_before_filter`,
+  `test_e086_noise_osc_level_lifted`; Noise-/Ctrl-/Warp-Pinnings aktualisiert.
+  Suite auf diesem Mac: 472 passed, 1 skipped; 5 FAILED + 2 Sammel-Errors sind
+  vorbestehende Umgebungs-Lücken (PIL/rtmidi/flask nicht installiert; auf dem
+  unberührten HEAD identisch reproduziert). Auf der Messmaschine (alle Deps):
+  wie 0.7.0 grün.
+- **Offen / Folgepunkte:** (a) E001/E050/E086 neu konvertieren und am Gerät
+  nachmessen; (b) M5-Spannung per Warp-Tiefen-Sweep auflösen; (c) Template-Leak
+  `MatrixControlN`/`MatrixControlAmountN` in Zeilen OHNE Ctrl (z. B. Amp-Velo-
+  Slot 3 erbt Control Velocity 0.43 aus dem v8-Template — apply_to_template
+  neutralisiert nur Dst/OnOff) — vorbestehend, nicht Teil dieses Fixes.
+
 ## Release 0.7.0 (2026-12-01) — Arpeggiator Phase 1
 
 - **Blofeld arpeggiator (SDATA 311..358) is now converted** (`qpat_map.arp_overrides`,
