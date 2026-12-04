@@ -103,7 +103,7 @@ def write_manifest(out_dir: Path, sd_dir: str, entries: list[dict],
     (out_dir / "MANIFEST.json").write_text(
         json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     lines = [
-        f"# Blofeld A001-A100 -> Iridium qpats (v{__version__})",
+        f"# Blofeld {entries[0]['loc']}-{entries[-1]['loc']} -> Iridium qpats (v{__version__})",
         "",
         f"SD folder: `{sd_dir}` · {len(entries)} sounds · "
         f"copy this folder as `{sd_dir}/` to the SD card.",
