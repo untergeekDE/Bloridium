@@ -478,6 +478,33 @@ def test_serial_df_env_slot_dst_v14():
         assert ov[k][0] == 104.0, f"{k} dst must be the runtime value 104.0"
 
 
+def test_e073_serial_df_env_row_carries_f2_amount():
+    # A/B finding 2026-12-02 (E073 @ Iridium slot 272): serial patch, F1 env 64
+    # (neutral), F2 env raw 107. The old row always used F1's amount -> row
+    # displayed 0% -> the DigiFormer (F2 replacement) never opened ("kein
+    # Sound"). The row must carry the env amount of the Blofeld filter the DF
+    # represents (serial: F2), scaled by the ear anchor +43 display -> +76%.
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E073.bin").read_bytes())
+    p = parsed["params"]
+    assert p["Filter Routing"] == 1
+    assert p["Filter 1 Env Amount"] == 64 and p["Filter 2 Env Amount"] == 107
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    rows = _rows(ov)
+    df_env = [r for r in rows.values()
+              if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Filter1 Env"]
+              and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
+    assert len(df_env) == 1
+    assert df_env[0]["Amount"][0] == pytest.approx(0.88)      # +76% ear anchor
+    assert qpat_map.df_env_amount(64) == pytest.approx(0.5)    # neutral stays neutral
+    # comb-first keeps F1's amount: there the DF holds Blofeld F1 (E050, env 64)
+    parsed2 = bd.parse_sndd((REPO / "dumps/banks/E/E050.bin").read_bytes())
+    ov2, _ = qpat_map.blofeld_to_qpat_params(parsed2)
+    df_env2 = [r for r in _rows(ov2).values()
+               if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Filter1 Env"]
+               and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
+    assert df_env2 and df_env2[0]["Amount"][0] == pytest.approx(qpat_map.df_env_amount(64))
+
+
 def test_aftertouch_do_poly_poly_alle_9():
     # User decision 2026-11-18 (live): Iridium reacts to Channel AT, but the keyboard
     # produces Poly AT -> conversion targets POLY AT (AfterTouchDoPoly=1.0).

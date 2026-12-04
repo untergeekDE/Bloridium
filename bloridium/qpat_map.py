@@ -261,6 +261,23 @@ def noise_level_norm(raw) -> float:
     return math.sqrt(raw / 127.0)
 
 
+# DF env-matrix row: Blofeld filter env amount -> Iridium MatrixAmount (0.5 = 0%).
+# The row opens the DigiFormer with the filter envelope. Ear anchor 2026-12-02
+# (user, E073 @ Iridium slot 272): Blofeld F2 env raw 107 (display +43) sounds
+# right at an Iridium row display of +76% -> amount 0.88. Linear deviation
+# around the neutral raw 64 -> 0.5 with that anchor slope; +100% is reached at
+# raw ~121, the negative side clamps at 0.
+DF_ENV_ANCHOR_RAW = 107.0
+DF_ENV_ANCHOR_AMOUNT = 0.88
+
+
+def df_env_amount(raw: int) -> float:
+    """Blofeld filter env amount (bipolar, center 64) -> DF-env row MatrixAmount."""
+    raw = max(0, min(127, int(raw)))
+    slope = (DF_ENV_ANCHOR_AMOUNT - 0.5) / (DF_ENV_ANCHOR_RAW - 64.0)
+    return max(0.0, min(1.0, 0.5 + slope * (raw - 64.0)))
+
+
 # ---- Glide Rate: time calibration (both sides are log-scaled in time) ----
 # Why not plain norm(): Blofeld "Glide Rate" raw 0..127 is NOT linear in time
 # (low values = milliseconds, high = several seconds); the Iridium "GlideRate"
@@ -1337,16 +1354,21 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             mrow(slot, s_disp, ctrl_disp, "Pitch", amt_bipolar(p.get("Osc Pitch Amount", 64)))
         else:
             unmapped.append(f"Osc Pitch Source {osc_pitch_src!r}")
-    # Serial: the Blofeld filter env opens BOTH filters (F1 -> F2). On the Iridium
-    # filter1 gets the env (Filter1EnvAmount above), the DigiFormer (F2 replacement) needs
-    # its own matrix slot -- otherwise it stays statically closed (finding 2026-11-14:
-    # A001 DF 199 Hz -> serial ~40 dB attenuation at C5 -> Iridium -66 dBFS).
-    # Comb-first: the DF holds Blofeld F1, which needs the env with F1's amount.
+    # The DigiFormer (F2 replacement in serial mode, F1 comb in comb-first mode)
+    # needs its own env matrix slot -- otherwise it stays statically closed
+    # (finding 2026-11-14: A001 DF 199 Hz -> serial ~40 dB attenuation at C5 ->
+    # Iridium -66 dBFS). The row must carry the env amount of the Blofeld filter
+    # it REPRESENTS: the old code always used F1's amount, so a serial patch whose
+    # F2 alone is env-driven stayed silent (E073 @ slot 272: F1 env 64 = neutral
+    # -> row displayed 0%, "kein Sound"; F2 env raw 107 belongs there. Ear anchor
+    # 2026-12-02: +43 Blofeld display -> +76% Iridium row = df_env_amount()).
     if (seriell and not f2_bypass) or comb_first:
+        df_env_raw = p["Filter 1 Env Amount"] if comb_first else p["Filter 2 Env Amount"]
         slot += 1
         setp(f"MatrixSrc{slot}", MATRIX_SRC["Filter1 Env"], "Filter1 Env")
         setp(f"MatrixDst{slot}", MATRIX_DST["DF Amount"], "DF Amount")
-        setp(f"MatrixAmount{slot}", amt_bipolar(p["Filter 1 Env Amount"]))
+        setp(f"MatrixAmount{slot}", df_env_amount(df_env_raw),
+             f"{df_env_raw} raw (Blofeld filter {1 if comb_first else 2})")
         setp(f"MatrixOnOff{slot}", 1.0, "Active")
 
     # --- FX ---

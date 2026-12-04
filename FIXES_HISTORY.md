@@ -20,6 +20,28 @@ M1–M3/M5–M7/L8. Offen (Schätzer/Setup): F4/F6/T1/T2/T4/T7/T8/T9/L5/L6/L7, M
 (Kampagnen-Non-Goal) — deshalb kein Versionsbump; alle Fixes gehen in die
 Fix-Session-Queue (`TODO_MEASURE.md` §0).
 
+## Release 0.7.2 (2026-12-02) — DF-Env-Zeile: Amount des abgebildeten Filters
+
+**Befund (E073 @ Iridium-Slot 272, serielle Schaltung):** Die Mod-Pfad-4-Zeile
+`Filter1Env -> DF Amount` stand auf 0 % — der Konverter schrieb immer den
+Env Amount von **Filter 1** in die Reihe (E073: F1 env raw 64 = neutral),
+obwohl der DigiFormer in Serie **F2** abbildet (E073: F2 env raw 107,
+Blofeld-Display +43). Der DF blieb zu -> "kein Sound", weil es den
+voreingestellten Blofeld-Filter-Pfad am Iridium nicht gibt.
+
+- **Fix:** Die DF-Env-Reihe trägt jetzt den Env Amount des Blofeld-Filters,
+  den der DF abbildet — seriell: `Filter 2 Env Amount`, comb-first:
+  `Filter 1 Env Amount` (`df_env_raw` in `blofeld_to_qpat_params`).
+- **Skala (Ohr-Anker des Nutzers, 2026-12-02):** Blofeld +43 (raw 107)
+  entspricht am Iridium einer Reihen-Anzeige von **+76 %** -> Amount 0.88.
+  `df_env_amount()` = lineare Abweichung um das neutrale 64 -> 0.5 mit der
+  Anker-Steigung (0.38/43 je raw-Schritt); +100 % ab raw ~121, unten Clamp 0.
+- Bestehende serielle Sounds bleiben angetrieben (A001: F1=F2 env 100 -> +64 %,
+  A008: 84 -> +35 %); neu korrekt: nur-F2-getriebene Sounds (E073-Klasse).
+- Tests: `test_e073_serial_df_env_row_carries_f2_amount` pinnt 107 -> 0.88
+  und comb-first (E050) auf F1-Amount; Suite 473 passed (die 5 bekannten
+  Umgebungs-Fehler bleiben: PIL/rtmidi fehlen auf diesem Mac).
+
 ## Release 0.7.1 (2026-12-02) — A/B-Befunde E001/E050/E086
 
 Systematische A/B-Befunde am Gerät (E001 @ Slot 200, E050 @ 249, E086 @ 285),
