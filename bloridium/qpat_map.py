@@ -1100,15 +1100,26 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     # --- LFO ---
     # ATTENTION key names: template/device know "Lfo1Speed" (lowercase), NOT "LFO1Speed"!
     # (wrong: LFO1Speed -> own key, device ignores it, LFO ran on template default
-    # 0.5 -> audible tremolo, e.g. A022 slot 14 LFO2->Volume). Also: Blofeld speed raw
-    # is a clock index when Sync=1 (SysEx doc 4.6, bars/cycle, e.g. raw 14 = 512 bars =
-    # practically static) -> mapped as free speed this became norm(14)=0.11 -> tremolo.
+    # 0.5 -> audible tremolo, e.g. A022 slot 14 LFO2->Volume). Also: the Blofeld has
+    # TWO separate sync switches per LFO (SysEx sound data section, SDATA
+    # 163/175/187 vs 164/176/188) - conflating them made 103 bank LFOs run tempo-synced that are
+    # not (user finding 2026-12-02, E005 @ slot 204: Sine 53, clocked off ->
+    # Iridium Sync On):
+    #   "LFO N Sync"    = ONE LFO for all voices (manual: "alle LFOs der Stimmen
+    #                     verhalten sich wie ein einziger") -> LfoNGlobal
+    #                     (0 = Poly per voice, 1 = Global; factory enum scan).
+    #   "LFO N Clocked" = TEMPO sync; the speed raw is a clock index then
+    #                     (SysEx doc 4.6, bars/cycle, e.g. raw 14 = 512 bars =
+    #                     practically static) -> LfoNSync + SyncRatio.
     # Iridium: LfoN Sync + SyncRatio (beats/cycle, index) + Speed (free only).
     for n in (1, 2, 3):
         raw = sdata[161 + (n - 1) * 12]  # LFO N Speed (Clock-Index)
-        sync = p.get(f"LFO {n} Sync", 0)
-        setp(f"Lfo{n}Sync", 1.0 if sync else 0.0, "On" if sync else "Off")
-        if sync:
+        clocked = p.get(f"LFO {n} Clocked", 0)   # tempo sync (SDATA 164/176/188)
+        key_sync = p.get(f"LFO {n} Sync", 0)    # shared LFO for all voices (163/175/187)
+        setp(f"Lfo{n}Sync", 1.0 if clocked else 0.0, "On" if clocked else "Off")
+        setp(f"Lfo{n}Global", 1.0 if key_sync else 0.0,
+             "Global" if key_sync else "Poly")
+        if clocked:
             beats = blofeld_lfo_clock_beats(raw)
             idx = iridium_sync_ratio_index(beats)
             setp(f"Lfo{n}SyncRatio", float(idx), f"{beats:.2f} beats")

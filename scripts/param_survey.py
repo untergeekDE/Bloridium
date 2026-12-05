@@ -838,7 +838,10 @@ def _register_session2() -> None:
         keep_raw=True)
 
     SETUPS["T8"] = RowSetup(
-        bf_sdata=lambda v: _f_isolation({161: int(v), 163: 1, 50: 1, 51: 80, 167: 64}),
+        # SDATA 164 = "LFO 1 Clocked" (TEMPO sync). The 2026-11-30 run wrote 163
+        # ("LFO 1 Sync" = shared-LFO switch) - the Blofeld never ran clocked and
+        # the T8 data is invalid (fix 2026-12-02, qpat_map 0.7.4 byte split).
+        bf_sdata=lambda v: _f_isolation({161: int(v), 164: 1, 50: 1, 51: 80, 167: 64}),
         irr_apply=lambda v: {"Lfo1Sync": 1.0, "Lfo1SyncRatio": float(v), "Lfo1Decay": 1.0},
         verify=lambda v: [("Lfo1Sync", 1.0), ("Lfo1SyncRatio", float(v)),
                          ("Lfo1Decay", 1.0)],

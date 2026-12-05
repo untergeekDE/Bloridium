@@ -20,6 +20,35 @@ M1–M3/M5–M7/L8. Offen (Schätzer/Setup): F4/F6/T1/T2/T4/T7/T8/T9/L5/L6/L7, M
 (Kampagnen-Non-Goal) — deshalb kein Versionsbump; alle Fixes gehen in die
 Fix-Session-Queue (`TODO_MEASURE.md` §0).
 
+## Release 0.7.4 (2026-12-02) — LFO-Sync/Clocked-Byte-Trennung
+
+**Befund (E005 @ Iridium-Slot 204):** Blofeld LFO1 = Sine 53, **clocked off** —
+am Iridium kam aber **Sync On** an. Der Konverter las für den Iridium-Tempo-Sync
+(`LfoNSync`) das **falsche SDATA-Byte**: Der Blofeld hat pro LFO ZWEI getrennte
+Schalter (SysEx-Sound-Data, Blofeld-Handbuch S. LFO):
+
+- **`LFO N Sync`** (SDATA 163/175/187) = „alle LFOs der Stimmen verhalten sich
+  wie ein einziger" — EIN geteilter LFO für alle Stimmen (kein Tempo!).
+- **`LFO N Clocked`** (SDATA 164/176/188) = Tempo-Sync; Speed wird zum
+  Clock-Index (SysEx 4.6, Takte/Periode).
+
+Fix in `qpat_map.py`:
+- `Lfo{n}Sync` + `SyncRatio` ← **Clocked** (vorher Sync).
+- Neu: `Lfo{n}Global` ← **Sync**: Sync=1 (geteilter LFO) → Iridium `Global`
+  (1.0), Sync=0 (pro Stimme) → `Poly` (0.0) — Enum per Factory-Scan
+  (1101× Poly/0.0, 99× Global/1.0). Zuvor wurde `LfoNGlobal` gar nicht
+  geschrieben (Template-Default Poly für alles).
+- Umfang: **103 LFOs** in E001-E100/A001-A100 standen fälschlich auf Iridium
+  Tempo-Sync (alle Sync=1/Clocked=0, z. B. E005, A022, E004); **32** wirklich
+  ge-clockte LFOs (z. B. E011.LFO3: Sync=1 UND Clocked=1 → Global + Sync On +
+  SyncRatio 23) bleiben korrekt.
+- **T8-Messung invalidiert:** Das Survey-Setup schrieb SDATA 163 statt 164 —
+  der Blofeld lief im T8-Sweep nie ge-clockt (erklärt die nicht-monotonen
+  Werte). Setup auf 164 korrigiert; T8 muss neu gemessen werden.
+- Tests: E005 (Sync Off/Global/freie T6-Speed, kein SyncRatio), E011.LFO3
+  (On/Global/Ratio 23), A022 umgestellt (vorher pinnte der Test den Bug),
+  Survey-Anchors auf `Clocked` umgestellt; Suite 477 passed.
+
 ## Release 0.7.3 (2026-12-02) — Wheel-Rows geviertelt, Ctrl-Anteil −25 %
 
 **Befund (Gerät, Slots 200/201):** E001 Mod1/2 (Wheel → F1/F2 Cutoff, raw 18)

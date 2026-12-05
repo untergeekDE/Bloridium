@@ -423,22 +423,60 @@ def test_a073_glide_rate_in_overrides():
 
 
 def test_lfo_sync_mapped_with_template_keys():
-    # A022 ModWheelOrgDrive: LFO1 Sync=1 raw 42 (72 bars), LFO2 Sync=1 raw 14 (512 bars),
-    # LFO3 Sync=0 raw 30. Wrong was "LFO1Speed" (key does not exist in the template; device
-    # ran at default 0.5 -> tremolo) and clock index as free speed.
+    # A022 ModWheelOrgDrive: LFO1/LFO2 have "Sync"=1 (ONE LFO for all voices),
+    # Clocked=0 - NOT tempo sync (byte split 0.7.4, user finding E005 @ 204).
+    # Wrong was "LFO1Speed" (key does not exist in the template; device ran at
+    # default 0.5 -> tremolo) and reading the Sync byte as tempo sync.
     parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / "dumps/blofeld_sndd_A022_20261108_233105.bin"))
     ov, _unmapped = qpat_map.blofeld_to_qpat_params(parsed)
     assert "LFO1Speed" not in ov and "Lfo1Speed" in ov
-    assert ov["Lfo1Sync"] == (1.0, "On")
-    assert ov["Lfo2Sync"] == (1.0, "On")
+    # no LFO of A022 is clocked -> Iridium tempo sync Off everywhere, and the
+    # SyncRatio rows are gone (free speeds on the T6 Hz bridge instead)
+    assert ov["Lfo1Sync"] == (0.0, "Off")
+    assert ov["Lfo2Sync"] == (0.0, "Off")
     assert ov["Lfo3Sync"] == (0.0, "Off")
-    # 512 bars = 2048 beats -> largest available ratio (index 0 = 1024)
-    assert ov["Lfo2SyncRatio"][0] == 0.0
-    # 72 bars = 288 beats -> next index ~4 (256 beats)
-    assert ov["Lfo1SyncRatio"][0] in (3.0, 4.0)
+    assert "Lfo1SyncRatio" not in ov and "Lfo2SyncRatio" not in ov
+    assert ov["Lfo1Speed"][0] == pytest.approx(qpat_map.lfo_speed_norm(42))
     assert ov["Lfo3Speed"][0] == pytest.approx(qpat_map.lfo_speed_norm(30))  # T6
+    # Blofeld Sync=1 (shared LFO) -> Iridium Global; Sync=0 -> Poly
+    assert ov["Lfo1Global"] == (1.0, "Global")
+    assert ov["Lfo2Global"] == (1.0, "Global")
+    assert ov["Lfo3Global"] == (0.0, "Poly")
     # Ringmod key is called RingModOsc1ToOsc2 in the template
     assert "RingModOsc1ToOsc2" in ov
+
+
+def test_e005_lfo_key_sync_is_not_tempo_sync():
+    # User finding 2026-12-02 (E005 @ Iridium slot 204): Blofeld LFO1 = Sine 53,
+    # clocked OFF, Sync=1 (one LFO for all voices). The conversion wrongly set
+    # Iridium Lfo1Sync On (tempo!) from the Sync byte. Correct: tempo sync Off,
+    # Global mode from Sync, free speed via the T6 Hz bridge, no SyncRatio.
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E005.bin").read_bytes())
+    p = parsed["params"]
+    assert p["LFO 1 Sync"] == 1 and p["LFO 1 Clocked"] == 0
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    assert ov["Lfo1Sync"] == (0.0, "Off")
+    assert ov["Lfo1Global"] == (1.0, "Global")
+    assert "Lfo1SyncRatio" not in ov
+    assert ov["Lfo1Speed"][0] == pytest.approx(qpat_map.lfo_speed_norm(53))
+    assert ov["Lfo1Shape"] == (0.0, "Sine")
+
+
+def test_e011_lfo3_really_clocked_keeps_tempo_sync():
+    # E011 LFO3: Sync=1 AND Clocked=1, speed raw 114 -> Global mode AND Iridium
+    # tempo sync On with the SyncRatio from the clock index (raw 114 = 0.09375
+    # bars = 0.375 beats -> ratio index 23 = "1/16 dot").
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E011.bin").read_bytes())
+    p = parsed["params"]
+    raw = parsed["sdata"][161 + 2 * 12]     # LFO 3 Speed
+    assert raw == 114
+    assert p["LFO 3 Sync"] == 1 and p["LFO 3 Clocked"] == 1
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    assert ov["Lfo3Sync"] == (1.0, "On")
+    assert ov["Lfo3Global"] == (1.0, "Global")
+    assert ov["Lfo3SyncRatio"][0] == pytest.approx(
+        qpat_map.iridium_sync_ratio_index(qpat_map.blofeld_lfo_clock_beats(raw)))
+    assert ov["Lfo3SyncRatio"][0] == 23.0
 
 
 def test_converted_file_is_version_14(parsed, tmp_path):

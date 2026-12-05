@@ -42,10 +42,10 @@ def test_t6_lfo_speed_edges():
 
 
 def test_t6_free_speed_wired_not_sync():
-    parsed = _parsed({"LFO 1 Sync": 0}, {161: 40})     # LFO1 Speed raw = 40, free
+    parsed = _parsed({"LFO 1 Clocked": 0}, {161: 40})   # LFO1 Speed raw = 40, free
     ov, _ = qm.blofeld_to_qpat_params(parsed)
     assert ov["Lfo1Speed"][0] == pytest.approx(0.396)
-    parsed = _parsed({"LFO 1 Sync": 1}, {161: 40})     # clocked: unchanged (T8 open)
+    parsed = _parsed({"LFO 1 Clocked": 1}, {161: 40})   # clocked: unchanged (T8 open)
     ov, _ = qm.blofeld_to_qpat_params(parsed)
     assert ov["Lfo1Speed"][0] == pytest.approx(40 / 127)
 

@@ -182,7 +182,7 @@ reuse-first classes; tainted older data (T1/T2/T7/F7) was re-measured fresh.
 | F6 | Filter Keytrack → `FilterNKeytrack` | centroid regime; raw ≥96 diverges −65 %, raw 0 identical | fresh | re-measure at cutoff ≈ 2×f0 (measurable regime) |
 | T1/T2/T4 | AmpEnv Attack/Decay, FilterEnv times | estimator implausible (T1 non-monotone; T2 all-nan bf; T4 irr ~4.6 s constant) | fresh (T1/T2 tainted re-measure) | offline npz debugging, then re-measure |
 | T7 | LFO Fade → `LfoNAttack/LfoNDecay` | 0.300 s constant = first-window artifact | fresh (tainted re-measure) | offline npz debugging |
-| T8 | Clocked LFO → `LfoNSync/SyncRatio` | rates measured but non-monotone @106 | fresh | re-check with keep_raw |
+| T8 | Clocked LFO → `LfoNSync/SyncRatio` | rates measured but non-monotone @106 — INVALID: the setup wrote SDATA 163 (Sync/shared-LFO), not 164 (Clocked); the Blofeld never ran clocked (byte split, 0.7.4 / FIXES_HISTORY) | fresh | re-measure with the fixed setup (SDATA 164) + keep_raw |
 | T9 | Delay time (FX2 p4) | bf "constant 0.054 s" = fundamental-period artifact (session 4: echo_spacing on a held tone returns f0's period) | fresh | re-measure with short notes (discrete bursts) or the step-edge estimator |
 | L5 | AmpVelo → Vel→Volume | velocity artifact suspected on both devices | fresh | re-measure keep_raw + randomized velocity order |
 | L6 | FilterVelo → `FilterNVeloAmount` | param shows no effect in the isolation context | fresh | re-check the param context |
