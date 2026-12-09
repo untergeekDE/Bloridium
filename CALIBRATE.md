@@ -182,7 +182,7 @@ reuse-first classes; tainted older data (T1/T2/T7/F7) was re-measured fresh.
 | F6 | Filter Keytrack → `FilterNKeytrack` | centroid regime; raw ≥96 diverges −65 %, raw 0 identical | fresh | re-measure at cutoff ≈ 2×f0 (measurable regime) |
 | T1/T2/T4 | AmpEnv Attack/Decay, FilterEnv times | estimator implausible (T1 non-monotone; T2 all-nan bf; T4 irr ~4.6 s constant) | fresh (T1/T2 tainted re-measure) | offline npz debugging, then re-measure |
 | T7 | LFO Fade → `LfoNAttack/LfoNDecay` | 0.300 s constant = first-window artifact | fresh (tainted re-measure) | offline npz debugging |
-| T8 | Clocked LFO → `LfoNSync/SyncRatio` | rates measured but non-monotone @106 — INVALID: the setup wrote SDATA 163 (Sync/shared-LFO), not 164 (Clocked); the Blofeld never ran clocked (byte split, 0.7.4 / FIXES_HISTORY) | fresh | re-measure with the fixed setup (SDATA 164) + keep_raw |
+| T8 | Clocked LFO → `LfoNSync/SyncRatio` | rates measured but non-monotone @106 — INVALID: the setup wrote SDATA 163 (Sync/shared-LFO), not 164 (Clocked); the Blofeld never ran clocked (byte split, 0.7.4 / FIXES_HISTORY). CONFIRM session 2026-12-06 (`confirm_073_074.py` part c, SDATA 164): raw 108 → bf 2.659 Hz = Tabellensoll (0.75 Beats @120) ✓, Iridium Ratio 21 läuft identisch ✓ Struktur bestätigt; raw 96 → bf 0.638 Hz ≠ Soll 1.0 Hz (Tabelle/Tempo offen) | fresh | re-measure with the fixed setup (SDATA 164) + keep_raw; Gerätetempo BEIDER Geräte dokumentieren (Iridium ≈120 BPM laut Ratio-Referenz) |
 | T9 | Delay time (FX2 p4) | bf "constant 0.054 s" = fundamental-period artifact (session 4: echo_spacing on a held tone returns f0's period) | fresh | re-measure with short notes (discrete bursts) or the step-edge estimator |
 | L5 | AmpVelo → Vel→Volume | velocity artifact suspected on both devices | fresh | re-measure keep_raw + randomized velocity order |
 | L6 | FilterVelo → `FilterNVeloAmount` | param shows no effect in the isolation context | fresh | re-check the param context |
@@ -223,6 +223,22 @@ reuse-first classes; tainted older data (T1/T2/T7/F7) was re-measured fresh.
 | 11 LFO→Cutoff depth, deep region | M3 — anchor ≤0.75, top open (the A9b unblock delivered) |
 | 12 Sustained filter position (A11) | converter fix candidate (not a survey row); scale confirmed by M4 |
 | 13 Drive/FM amounts | L4 broken — see §2.7 |
+
+### 2.6b CONFIRM-073-074 queue (Session 2026-12-06, `confirm_073_074.py`)
+
+Empirische Bestätigung der 0.7.3/0.7.4-Änderungen am Init-Sound + Upload-Check:
+`docs/research/CONFIRM-073-074-2026-12-06.md` (Kernbefund: Slots 200/201 hielten
+den pre-0.7.3-Build — Import nachtragen; Konverter/SD-Paket waren korrekt).
+Neue Kalibrier-/Fix-Queue-Einträge aus der Session:
+
+| # | Thema | Befund (Anker) | Aktion |
+|---|---|---|---|
+| Q1 | T6 Zusatzanker | raw 36 → Iridium +11 % zu schnell (1.851 vs bf 1.666 Hz); raw 20/40 exakt | Anker (36, ~0.34) in `LFO_SPEED_ANCHORS` messen (Kurvenform der Interpolation) |
+| Q2 | Wheel-Skalierung pro Ziel | Ziel `Pitch`: Viertelung ~20× zu schwach (raw 90: bf +149 vs irr +7 cent); voll ≈ 83–89 % + IR-Clamp ±20 Halbton vs bf ±62.5. Ziel Cutoff: Viertel = Ohr-Anker (E001) | Wheel→Cutoff-Init-Sweep als 2. Ankerreihe, dann `WHEEL_SRC_AMOUNT_SCALE` pro Zielklasse |
+| Q3 | Ctrl-Zeilen-Form (LFO×MW) | Amount=+10 % erzeugt konstantes Vibrato bei Wheel 0 (bf: 0); Tiefe bei vollem Rad ~3× zu tief (1.24 vs 0.386 semi) | Form Amount=0.5 + Tiefe im CA; CA-Anker je Zeilen-Raw (part e: total = Amount + CA×Ctrl in MatrixAmount-Einheiten) |
+| Q4 | Produkt-CA-Kurve | `MODIFIER_PRODUCT_CTRL_GAIN=6` ist ein Punkt-Anker (raw 77 → CA 0.57 am Pitch-Ziel); CA-Antwort steil nichtlinear (0.512→0.079×, 0.625→8.6×) | CA-vs-Raw-Sweep je Zielklasse (Pitch/Mix), E048-Charakter am Mix-Ziel per Ohr verifizieren |
+| Q5 | LFO-Quell-Tiefe am Ziel `Pitch` | LFO→Pitch amt 77: irr ~12× schwächer als die Constant→Osc1Pitch-Kalibrierung nahelegt (amp ratio 0.073–0.084, alle Raws) | eigene M2-Erweiterung: LFO-Quellamplitude am Ziel Pitch kalibrieren |
+| Q6 | Clock-Tabelle Region raw ~96 | bf 0.638 Hz statt Soll 1.0 Hz (2 Beats @120) — BLO_LFO_BARS-Zuordnung oder Gerätetempo | T8-Neumessung mit dokumentiertem Tempo beider Geräte |
 | 14 FX parameter scales | L7/L8 (+L9/L10 deferred): chorus speed plausible in band; reverb mix good, `ReverbTime` needs an anchor |
 
 ### 2.7 Broken mappings (measured defects, fix-session queue)

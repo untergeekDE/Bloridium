@@ -171,17 +171,22 @@ def safe_name(name: str, loc: str) -> str:
 
 
 IGNORED_PREFIX = "Ignored: "
+APPROX_PREFIX = "Approx: "
 
 
 def split_unmapped(unmapped: list[str]) -> tuple[list[str], list[str]]:
-    """Separate deliberate ignores from real mapping gaps.
+    """Separate deliberate ignores and approximations from real mapping gaps.
 
     qpat_map marks parameters that the Blofeld itself ignores (e.g. PWM on a
-    sawtooth) with `Ignored: …`. Those must not show up as "not in MIDI map".
+    sawtooth) with `Ignored: …` and rows mapped via a documented approximation
+    (e.g. Modifier op OR -> Source A alone, 0.7.5) with `Approx: …`. Neither
+    must show up as "not in MIDI map".
     """
-    ignored = [u for u in unmapped if u.startswith(IGNORED_PREFIX)]
-    gaps = [u for u in unmapped if not u.startswith(IGNORED_PREFIX)]
-    return gaps, ignored
+    informational = [u for u in unmapped
+                     if u.startswith((IGNORED_PREFIX, APPROX_PREFIX))]
+    gaps = [u for u in unmapped
+            if not u.startswith((IGNORED_PREFIX, APPROX_PREFIX))]
+    return gaps, informational
 
 
 def convert_sound(core, template: dict, parsed: dict, loc: str) -> dict:

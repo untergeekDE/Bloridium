@@ -7,6 +7,45 @@ Test baseline on Linux without private data: 200 passed / 46 failed / 17 errors.
 All remaining failures come from the missing `dumps/` and `recordings/` data. The full
 suite is run on the measurement machine (item 11).
 
+## Release 0.7.5 (2026-12-06) — Modifier-Produkte als exakte Matrix-Ctrl-Zeilen
+
+**Empirische Bestätigung 0.7.3/0.4 (Session `confirm_073_074.py`, Init-Methode,
+`docs/research/CONFIRM-073-074-2026-12-06.md`):**
+
+- **Upload-Befund (Part g):** Die Iridium-Slots 200/201 halten den **pre-0.7.3-Build**
+  (Slot 200: `MatrixAmount1=0.054` ungeviertelt statt 0.3886; Slot 201:
+  `MatrixControlAmount1=0.25` statt 0.375). Code, SD-Paket (`don_solaris_v3`/`rf700`,
+  byte-identisch mit HEAD) und Konverter sind korrekt — der letzte Import hat die
+  Slots nicht aktualisiert. **Aktion: don_solaris_v3 erneut importieren.**
+- 0.7.4 LFO-Byte-Split bestätigt: Sync=1 tempo-synced nicht mehr; raw 40 →
+  2.406 Hz = Blofeld 2.406 Hz (raw 36 +11 % → T6-Zusatzanker nötig); das 0.7.3-
+  Verhalten (eingefrorene 512/384-Beat-LFOs) reproduziert.
+- 0.7.3 Wheel-Viertelung: für Cutoff-Ziele gerechtfertigt (E001-Anker), für
+  **Pitch-Ziele ~20× zu schwach** (raw 90: bf +149 cent vs irr +7) — pro Ziel
+  offen (Fix-Queue). Ctrl-Zeilen (E002-Form) sind ~3× zu tief + haben bei
+  geschlossenem Rad ein konstantes Vibrato (Blofeld: keins) — Formel
+  Amount=0.5 + Tiefe im CA ist der saubere Weg (Fix-Queue mit Ankern).
+- **Matrix-Ctrl-Semantik (Parts e/f):** total = Amount + (CA−0.5)×Ctrl in
+  MatrixAmount-Einheiten; Src=LFO1 × Ctrl=LFO2 erzeugt das **exakte Produkt**
+  (Seitenbandpaar f1±f2 wie der Blofeld-Modifier). CA benötigt ~6× die
+  Abweichung von amt_bipolar() für gleiche Tiefe (Anker raw 77 → CA≈0.57).
+
+**E048-Fix:** Modifier A×B (op „\*") mit als Controller darstellbarem B →
+Produkt-Zeile `Src=A, Ctrl=B, MatrixAmount=0.5 (neutral), ControlAmount=
+modifier_product_ca(row raw)` (Gain 6, clamp 0/1; tiefe Raws sättigen bei ±100 %).
+Sonstige Ops (−, AND, OR, XOR, MAX, min) → **Fallback Quelle A** (Nutzer-Entscheidung;
+AND/OR/XOR quantisieren laut Handbuch A gegen die Konstante — A allein ist die
+kontinuierliche Näherung), mit `Approx:`-Notiz im unmapped-Report (Webapp zählt sie
+nicht als Lücke). LFO×{Mod Wheel, Pressure}-Modifier behalten die 0.7.3-Form.
+
+- Umfang: 14 Sounds mit zuvor ungemappten Modifier-Zeilen (E048 Synthmania —
+  O1/O2 waren stumm —, E052, E127, A004, A007, A016, A026, A028, A036, A061,
+  A067, A078, A086, A091, A108, A120, A121); Velocity×MW (0.7.4 noch unmapped)
+  ist jetzt als Produkt darstellbar.
+- Tests: Resolver-Unit auf 4-Tupel + Produkt/Fallback-Fälle; E048-Integration
+  (2 Produkt-Zeilen LFO1×LFO2 → Osc1/Osc2 Mix, CA 1.0, Amount 0.5);
+  Velocity×MW jetzt Produkt; Suite 126 passed.
+
 ## Parameter-Survey-Kampagne (2026-11-28 → 2026-12-01, kein Converter-Change)
 
 Messkampagne nach spec `docs/research/superpowers/specs/2026-11-28-param-survey-design.md`

@@ -1024,15 +1024,52 @@ def test_direct_lfox_mw_source_keeps_lfo_with_ctrl_wheel():
 def test_resolve_mod_source_unit():
     p = {"Modifier 2 Operation": "*", "Modifier 2 Source A": "LFO 3",
          "Modifier 2 Source B": "Mod Wheel"}
-    assert qpat_map._resolve_mod_source(p, "Modifier 2") == ("LFO 3", "Wheel")
-    assert qpat_map._resolve_mod_source(p, "LFO2*MW") == ("LFO 2", "Wheel")
-    assert qpat_map._resolve_mod_source(p, "LFO1*Press") == ("LFO 1", "After Touch")
-    assert qpat_map._resolve_mod_source(p, "Velocity") == ("Velocity", None)
-    assert qpat_map._resolve_mod_source(p, "off") == (None, None)
-    # unknown modifier op -> unmapped
+    assert qpat_map._resolve_mod_source(p, "Modifier 2") == ("LFO 3", "Wheel", None, None)
+    assert qpat_map._resolve_mod_source(p, "LFO2*MW") == ("LFO 2", "Wheel", None, None)
+    assert qpat_map._resolve_mod_source(p, "LFO1*Press") == ("LFO 1", "After Touch", None, None)
+    assert qpat_map._resolve_mod_source(p, "Velocity") == ("Velocity", None, None, None)
+    assert qpat_map._resolve_mod_source(p, "off") == (None, None, None, None)
+    # E048 (2026-12-06): Modifier product LFO1 x LFO2 -> exact product row
+    # Src=LFO 1 with Ctrl=LFO 2 (matrix Control reproduces A x B)
+    p_lfo2 = {"Modifier 1 Operation": "*", "Modifier 1 Source A": "LFO 1",
+              "Modifier 1 Source B": "LFO 2"}
+    assert qpat_map._resolve_mod_source(p_lfo2, "Modifier 1") == \
+        ("LFO 1", "LFO 2", "product", None)
+    # product with an unmappable B -> Source A alone (approximation)
+    p_bad_b = {"Modifier 1 Operation": "*", "Modifier 1 Source A": "LFO 1",
+               "Modifier 1 Source B": "Unisono V."}
+    src, ctrl, prod, note = qpat_map._resolve_mod_source(p_bad_b, "Modifier 1")
+    assert (src, ctrl, prod) == ("LFO 1", None, None) and note
+    # non-product ops fall back to Source A (user decision 2026-12-06)
+    p_or = {"Modifier 1 Operation": "OR", "Modifier 1 Source A": "LFO 3",
+            "Modifier 1 Source B": "off"}
+    src, ctrl, prod, note = qpat_map._resolve_mod_source(p_or, "Modifier 1")
+    assert (src, ctrl, prod) == ("LFO 3", None, None) and note
+    # Velocity x Mod Wheel is representable now (product; was unmapped 0.7.4)
     p2 = {"Modifier 1 Operation": "*", "Modifier 1 Source A": "Velocity",
           "Modifier 1 Source B": "Mod Wheel"}
-    assert qpat_map._resolve_mod_source(p2, "Modifier 1") == (None, None)
+    assert qpat_map._resolve_mod_source(p2, "Modifier 1")[2] == "product"
+
+
+def test_e048_modifier_product_rebuilds_silent_osc_mix_rows():
+    # E048 Synthmania: Mod1/Mod2 = Modifier 1 (LFO1 * LFO2) -> O1/O2 Level with
+    # the mixer levels at 0 - the sound exists ONLY through the product rows.
+    # 0.7.4 left them unmapped -> Osc1/Osc2 silent on the Iridium (user finding
+    # 2026-12-06). The product row: Src=LFO 1, Ctrl=LFO 2, MatrixAmount neutral
+    # 0.5, the row amount in the ControlAmount.
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E048.bin").read_bytes())
+    ov, unm = qpat_map.blofeld_to_qpat_params(parsed)
+    rows = _rows(ov)
+    prod_rows = [r for r in rows.values()
+                 if r.get("Control", (0.0,))[0] == qpat_map.MATRIX_SRC["LFO 2"]]
+    assert len(prod_rows) == 2
+    for r in prod_rows:
+        assert r["Src"][0] == qpat_map.MATRIX_SRC["LFO 1"]
+        assert r["Dst"][0] in (qpat_map.MATRIX_DST["Osc1 Mix"],
+                               qpat_map.MATRIX_DST["Osc2 Mix"])
+        assert r["Amount"][0] == pytest.approx(0.5)        # neutral, no constant term
+        assert r["ControlAmount"][0] == pytest.approx(1.0)  # raw 108/127 saturate
+    assert not any("Modulation 1" in u or "Modulation 2" in u for u in unm)
 
 
 def test_envelope_curves_rc_exp_exp(overrides):

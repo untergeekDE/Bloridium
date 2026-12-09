@@ -184,39 +184,78 @@ BLOFELD_MOD_DST = {
 }
 
 
-def _resolve_mod_source(p: dict, src) -> tuple[str | None, str | None]:
-    """Blofeld mod source -> (MATRIX_SRC key, matrix Ctrl key or None).
+def _resolve_mod_source(p: dict, src, depth: int = 0):
+    """Blofeld mod source -> (MATRIX_SRC key, matrix Ctrl key or None,
+    product flag, approx note).
 
     Products like "LFO2*MW" or "Modifier 1" (= LFO 2 * Mod Wheel, op "*") are
     represented on the Iridium as a matrix row with Src=LFO x AND Ctrl
     (MatrixControlN)=Wheel — the "LFO2 CTRL: ModWheel" structure
     (user finding 2026-11-21, A006 @ Iridium slot 205, Mod 10-12 via Modifier 1).
+
+    Modifier products A x B whose B the Iridium can take as a Controller (any
+    matrix source — manual: "All modulation sources can also be used as
+    controllers") map to Src=A with Ctrl=B as an exact product row: MatrixAmount
+    neutral 0.5 and the row amount in the ControlAmount (confirm_073_074 parts
+    e/f, 2026-12-06: Src=LFO1 x Ctrl=LFO2 shows the Blofeld Modifier sideband
+    pair at f1 +/- f2; E048 Synthmania Modifier 1 = LFO1 x LFO2, whose missing
+    rows left O1/O2 silent). LFO x {Mod Wheel, Pressure} modifiers keep the
+    0.7.3-anchored normal-row form (row amount + MATRIX_CTRL_AMOUNT).
+
+    Remaining ops (-, AND, OR, XOR, MAX, min) fall back to Source A alone — the
+    continuous approximation of the Blofeld result (AND/OR/XOR quantize A
+    against the constant, manual "binäre Operation"; user fallback decision
+    2026-12-06). The approximation is reported in `approx`.
     """
     if not isinstance(src, str) or src == "off":
-        return None, None
+        return None, None, None, None
     m = re.match(r"^LFO\s*([1-3])\s*\*\s*(MW|Mod\s*Wheel)$", src, re.IGNORECASE)
     if m:
-        return f"LFO {m.group(1)}", "Wheel"
+        return f"LFO {m.group(1)}", "Wheel", None, None
     m = re.match(r"^LFO\s*([1-3])\s*\*\s*Press", src, re.IGNORECASE)
     if m:
-        return f"LFO {m.group(1)}", "After Touch"
+        return f"LFO {m.group(1)}", "After Touch", None, None
     m = re.match(r"^Modifier\s*([1-4])$", src, re.IGNORECASE)
-    if m:
+    if m and depth < 2:                      # guard: no modifier recursion loops
         mi = m.group(1)
         op = p.get(f"Modifier {mi} Operation")
         sa = p.get(f"Modifier {mi} Source A")
         sb = p.get(f"Modifier {mi} Source B")
-        if op == "*" and isinstance(sa, str) and re.fullmatch(r"LFO\s*[1-3]", sa):
-            if sb == "Mod Wheel":
-                return sa, "Wheel"
-            if sb == "Pressure":
-                return sa, "After Touch"
-            return None, None
-        if op == "+" and isinstance(sa, str):
+        a = (_resolve_mod_source(p, sa, depth + 1)
+             if isinstance(sa, str) and sa != "off" else (None,) * 4)
+        if op == "*":
+            if re.fullmatch(r"LFO\s*[1-3]", sa or "") and sb in ("Mod Wheel",
+                                                                 "Pressure"):
+                # anchored wheel/pressure products keep the normal-row form
+                return a[0], "Wheel" if sb == "Mod Wheel" else "After Touch", None, None
+            b = (_resolve_mod_source(p, sb, depth + 1)
+                 if isinstance(sb, str) and sb != "off" else (None,) * 4)
+            if a[0] and not a[1] and b[0] and not b[1]:
+                # exact product: Src=A, Ctrl=B; the row amount -> ControlAmount
+                return a[0], b[0], "product", None
+            if a[0]:
+                return a[0], a[1], a[2], \
+                    f"Approx: Modifier {mi} ({sa} * {sb}) -> Source A alone"
+            if b[0]:
+                return b[0], b[1], b[2], \
+                    f"Approx: Modifier {mi} ({sa} * {sb}) -> Source B alone"
+            return None, None, None, None
+        if op == "+" and a[0]:
             # Modifier = SourceA + Constant: map SourceA alone, constant offset lost
-            return BLOFELD_MOD_SRC.get(sa), None
-        return None, None
-    return BLOFELD_MOD_SRC.get(src), None
+            return a[0], None, None, None
+        if a[0]:
+            return a[0], a[1], a[2], \
+                f"Approx: Modifier {mi} ({op} {sa} x {sb}) -> Source A alone"
+        if isinstance(sb, str) and sb not in ("off",):
+            b = _resolve_mod_source(p, sb, depth + 1)
+            if b[0]:
+                return b[0], b[1], b[2], \
+                    f"Approx: Modifier {mi} ({op} {sa} x {sb}) -> Source B alone"
+        return None, None, None, None
+    if m:                                    # depth limit reached
+        return None, None, None, None
+    r = BLOFELD_MOD_SRC.get(src)
+    return r, None, None, None
 
 
 def norm(raw: int) -> float:
@@ -380,6 +419,25 @@ WHEEL_SRC_AMOUNT_SCALE = 0.25
 # Pitch) over-blows them ~4x (E001 @ slot 200: Wheel->F1/F2 Cutoff raw 18 showed
 # -89%, ear verdict -22% = quarter deviation). User decision 2026-12-02: quarter
 # ALL Wheel rows; WF Warp targets keep the warp scale (no double quartering).
+# NOTE (confirm_073_074 part a, 2026-12-06): the quarter is right for Cutoff-type
+# targets but ~20x too weak for Pitch targets (raw 90: bf +149 cent vs irr +7) -
+# per-destination wheel scaling is the open follow-up (fix queue).
+
+# Blofeld Modifier products A x B -> Iridium product row (Src=A, Ctrl=B,
+# MatrixAmount neutral, row amount in the ControlAmount). The ControlAmount
+# needs ~6x the deviation of amt_bipolar() to match the Blofeld row depth
+# (confirm_073_074 part f, 2026-12-06: row raw 77 -> matching CA_bp 0.073 vs
+# amt_bp 0.012 at the Pitch destination; part e: total = Amount + CA x ctrl in
+# MatrixAmount units). Deep raws saturate at +/-100%; a raw-vs-CA sweep per
+# destination is the follow-up anchor (fix queue).
+MODIFIER_PRODUCT_CTRL_GAIN = 6.0
+
+
+def modifier_product_ca(raw: int) -> float:
+    """Blofeld mod-row amount (raw, bipolar 64=neutral) -> Iridium
+    MatrixControlAmount for a product row (Src=A x Ctrl=B)."""
+    amt = amt_bipolar(raw if isinstance(raw, (int, float)) else 64)
+    return max(0.0, min(1.0, 0.5 + MODIFIER_PRODUCT_CTRL_GAIN * (amt - 0.5)))
 
 
 def amt_bipolar(raw: int) -> float:
@@ -743,9 +801,15 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     def setp(key, value, display=""):
         ov[key] = (float(value), display)
 
-    def mrow(slot: int, s_disp: str, ctrl_disp: str | None, d_disp: str, amt) -> None:
+    def mrow(slot: int, s_disp: str, ctrl_disp: str | None, d_disp: str, amt,
+             ca: float | None = None) -> None:
         """One Iridium matrix row; ctrl_disp -> MatrixControlN (row 'Ctrl', e.g. Wheel
         for Blofeld LFOx*MW products, 2026-11-21).
+
+        ca=None: normal row. ca=float: PRODUCT row (Blofeld Modifier A x B,
+        2026-12-06): MatrixAmount stays neutral 0.5 (no constant term - the
+        Blofeld product is silent when the controller rests) and ca carries
+        the row amount in the ControlAmount.
 
         A/B 2026-12-02 (E001/200, E002/201, E086/285): the scalings the converter
         hardcoded at "full" were audibly too strong, and MatrixControlAmount is
@@ -765,13 +829,16 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         setp(f"MatrixSrc{slot}", MATRIX_SRC[s_disp], s_disp)
         if ctrl_disp:
             setp(f"MatrixControl{slot}", MATRIX_SRC[ctrl_disp], f"Ctrl {ctrl_disp}")
-            setp(f"MatrixControlAmount{slot}", MATRIX_CTRL_AMOUNT, "-25%")
+            if ca is not None:
+                setp(f"MatrixControlAmount{slot}", ca, "product depth")
+            else:
+                setp(f"MatrixControlAmount{slot}", MATRIX_CTRL_AMOUNT, "-25%")
         setp(f"MatrixDst{slot}", MATRIX_DST[d_disp], d_disp)
         if re.fullmatch(r"WF[123] Warp", d_disp):
             amt = 0.5 + WF_WARP_AMOUNT_SCALE * (amt - 0.5)
-        elif s_disp == "Wheel":
+        elif s_disp == "Wheel" and ca is None:
             amt = 0.5 + WHEEL_SRC_AMOUNT_SCALE * (amt - 0.5)
-        setp(f"MatrixAmount{slot}", amt)
+        setp(f"MatrixAmount{slot}", 0.5 if ca is not None else amt)
         setp(f"MatrixOnOff{slot}", 1.0, "Active")
 
     # --- oscillators ---
@@ -1215,7 +1282,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         if not isinstance(src, str) or src == "off":
             continue
         slot += 1
-        s_disp, ctrl_disp = _resolve_mod_source(p, src)
+        s_disp, ctrl_disp, product, approx = _resolve_mod_source(p, src)
         d_disp = BLOFELD_MOD_DST.get(dst)
         if d_disp is None and noise_osc and dst in ("NoiseLevel", "Noise Bal."):
             # Blofeld-Modulation auf den Noise-Mixer -> Iridium Osc-Mix/Pan des Noise-Osc
@@ -1251,7 +1318,13 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             d_disp = {"Filter2 Cutoff": "DF Amount", "Filter2 Reso": "DF Color",
                       "Filter2 Pan": "DF Pan"}.get(d_disp, d_disp)
         if s_disp and d_disp:
-            mrow(slot, s_disp, ctrl_disp, d_disp, amt_bipolar(amt))
+            if product:
+                mrow(slot, s_disp, ctrl_disp, d_disp, 0.5,
+                     ca=modifier_product_ca(amt))
+            else:
+                mrow(slot, s_disp, ctrl_disp, d_disp, amt_bipolar(amt))
+            if approx:
+                unmapped.append(f"Approx: Modulation {m} ({src} -> {dst}): {approx.split(': ', 1)[-1]}")
         else:
             unmapped.append(f"Modulation {m} ({src} -> {dst})")
     # --- hard-wired modulations -> matrix slots >= 21 ---------------------------
@@ -1265,7 +1338,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         src = p[f"Filter {n} Mod Source"]
         if isinstance(src, str) and src != "off":
             hw += 1
-            s_disp, ctrl_disp = _resolve_mod_source(p, src)
+            s_disp, ctrl_disp, product, approx = _resolve_mod_source(p, src)
             if comb_first:
                 # comb-first: F1 = DigiFormer, F2 = Filter1 stage
                 d_disp = "DF Amount" if n == 1 else "Filter1 Cutoff"
@@ -1274,7 +1347,13 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                 if n == 2 and seriell and not f2_bypass:
                     d_disp = "DF Amount"   # serial: F2 lives in the DigiFormer (P1-2)
             if s_disp:
-                mrow(hw, s_disp, ctrl_disp, d_disp, amt_bipolar(p[f"Filter {n} Mod Amount"]))
+                if product:
+                    mrow(hw, s_disp, ctrl_disp, d_disp, 0.5,
+                         ca=modifier_product_ca(p[f"Filter {n} Mod Amount"]))
+                else:
+                    mrow(hw, s_disp, ctrl_disp, d_disp, amt_bipolar(p[f"Filter {n} Mod Amount"]))
+                if approx:
+                    unmapped.append(f"Approx: Filter {n} Mod: {approx.split(': ', 1)[-1]}")
             else:
                 unmapped.append(f"Filter {n} Mod Source {src!r}")
     # Osc N PWM Source/Amount -> WF warp (pulse shapes) resp. WT position (wavetable).
@@ -1286,7 +1365,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         amt = p.get(f"Osc {n} PWM Amount", 0)
         if isinstance(src, str) and src != "off" \
                 and isinstance(amt, (int, float)) and amt != 0:
-            s_disp, ctrl_disp = _resolve_mod_source(p, src)
+            s_disp, ctrl_disp, product, _approx = _resolve_mod_source(p, src)
             shape = p.get(f"Osc {n} Shape")
             if osc_is_wavetable.get(n):
                 d_disp = f"WT{n} Position"
@@ -1296,7 +1375,11 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                 d_disp = None
             if s_disp and d_disp and d_disp in MATRIX_DST:
                 hw += 1
-                mrow(hw, s_disp, ctrl_disp, d_disp, amt_bipolar(amt))
+                if product:
+                    mrow(hw, s_disp, ctrl_disp, d_disp, 0.5,
+                         ca=modifier_product_ca(amt))
+                else:
+                    mrow(hw, s_disp, ctrl_disp, d_disp, amt_bipolar(amt))
             elif d_disp is None:
                 if shape != "off":
                     unmapped.append(
@@ -1309,9 +1392,13 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         if isinstance(src, str) and src != "off" \
                 and isinstance(amt, (int, float)) and amt != 0:
             hw += 1
-            s_disp, ctrl_disp = _resolve_mod_source(p, src)
+            s_disp, ctrl_disp, product, _approx = _resolve_mod_source(p, src)
             if s_disp:
-                mrow(hw, s_disp, ctrl_disp, f"Osc{n} Pitch", amt_bipolar(amt))
+                if product:
+                    mrow(hw, s_disp, ctrl_disp, f"Osc{n} Pitch", 0.5,
+                         ca=modifier_product_ca(amt))
+                else:
+                    mrow(hw, s_disp, ctrl_disp, f"Osc{n} Pitch", amt_bipolar(amt))
             else:
                 unmapped.append(f"Osc {n} FM Source {src!r}")
     # Filter N FM / Pan Source (hard-wired) -> cutoff / pan (serial: DigiFormer)
@@ -1323,7 +1410,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             if isinstance(src, str) and src != "off" \
                     and isinstance(amt, (int, float)) and amt != neutral:
                 hw += 1
-                s_disp, ctrl_disp = _resolve_mod_source(p, src)
+                s_disp, ctrl_disp, product, _approx = _resolve_mod_source(p, src)
                 if comb_first:
                     # comb-first: F1 = DigiFormer, F2 = Filter1 stage
                     if n == 1:
@@ -1335,8 +1422,12 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                     if n == 2 and seriell and not f2_bypass:
                         d_disp = "DF Amount" if d_base == "Cutoff" else "DF Pan"
                 if s_disp:
-                    mrow(hw, s_disp, ctrl_disp, d_disp,
-                         bipolar_amount_full(amt) if kind == "Pan" else amt_bipolar(amt))
+                    if product:
+                        mrow(hw, s_disp, ctrl_disp, d_disp, 0.5,
+                             ca=modifier_product_ca(amt))
+                    else:
+                        mrow(hw, s_disp, ctrl_disp, d_disp,
+                             bipolar_amount_full(amt) if kind == "Pan" else amt_bipolar(amt))
                 else:
                     unmapped.append(f"Filter {n} {kind} Source {src!r}")
     # Octave excess beyond CoarsePitch (enum max +24 semi): Constant -> OscN Pitch.
@@ -1365,20 +1456,28 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     # A008 AmpEnv, A019/A043/A010/... LFO3 amt 64)
     amp_mod_src = p.get("Amplifier Mod Source")
     if isinstance(amp_mod_src, str) and amp_mod_src != "off":
-        s_disp, ctrl_disp = _resolve_mod_source(p, amp_mod_src)
+        s_disp, ctrl_disp, product, _approx = _resolve_mod_source(p, amp_mod_src)
         if s_disp:
             slot += 1
-            mrow(slot, s_disp, ctrl_disp, "Volume", amt_bipolar(p.get("Amplifier Mod Amount", 64)))
+            if product:
+                mrow(slot, s_disp, ctrl_disp, "Volume", 0.5,
+                     ca=modifier_product_ca(p.get("Amplifier Mod Amount", 64)))
+            else:
+                mrow(slot, s_disp, ctrl_disp, "Volume", amt_bipolar(p.get("Amplifier Mod Amount", 64)))
         else:
             unmapped.append(f"Amplifier Mod Source {amp_mod_src!r}")
     # Blofeld "Osc Pitch Source/Amount" (global pitch mod) -> matrix slot -> Pitch
     # (A008 LFO1*MW amt 74, several others amt 64; previously unmapped)
     osc_pitch_src = p.get("Osc Pitch Source")
     if isinstance(osc_pitch_src, str) and osc_pitch_src != "off":
-        s_disp, ctrl_disp = _resolve_mod_source(p, osc_pitch_src)
+        s_disp, ctrl_disp, product, _approx = _resolve_mod_source(p, osc_pitch_src)
         if s_disp:
             slot += 1
-            mrow(slot, s_disp, ctrl_disp, "Pitch", amt_bipolar(p.get("Osc Pitch Amount", 64)))
+            if product:
+                mrow(slot, s_disp, ctrl_disp, "Pitch", 0.5,
+                     ca=modifier_product_ca(p.get("Osc Pitch Amount", 64)))
+            else:
+                mrow(slot, s_disp, ctrl_disp, "Pitch", amt_bipolar(p.get("Osc Pitch Amount", 64)))
         else:
             unmapped.append(f"Osc Pitch Source {osc_pitch_src!r}")
     # The DigiFormer (F2 replacement in serial mode, F1 comb in comb-first mode)
