@@ -7,7 +7,15 @@ Background: webapp/static/bloridium-scaled.jpg (photo Iridium + Blofeld).
 Local:   python3 webapp/app.py            ( then http://localhost:8000 )
 Podman:  gunicorn -b 0.0.0.0:8000 app:app  (see webapp/Containerfile)
 
-Env: DATA_DIR (default ./data), DATA_TTL_HOURS (default 1), PORT (default 8000),
+Env: DATA_DIR (default ./data), DATA_TTL_HOURS (default 1),
+     FEEDBACK_TTL_HOURS (default 168), PORT (default 8000),
+     FEEDBACK_MAIL_TO (default "" = no mail), SMTP_HOST (default
+     host.containers.internal = the host via rootless-podman slirp4netns;
+     slirp redirects it to host loopback, so postfix sees 127.0.0.1 and
+     relays), SMTP_PORT (25), MAIL_FROM,
+     SMTP_STARTTLS (0), SMTP_USER / SMTP_PASS (optional auth),
+     MAIL_DROP_DIR (default "" = off; if set, mails are written there as .eml
+     for a host-side submitter instead of SMTP),
      CLEANUP_INTERVAL_S (default 30), BLORIDIUM_CLEANUP_THREAD (default 1),
      MAX_SOUNDS (default 1024), MAX_SYSEX_MESSAGES (default 4096),
      UPLOAD_RATE_MAX (default 10), UPLOAD_RATE_WINDOW_S (default 600),
@@ -16,22 +24,30 @@ Env: DATA_DIR (default ./data), DATA_TTL_HOURS (default 1), PORT (default 8000),
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
+import smtplib
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
+from email.message import EmailMessage
 from html import escape
 from pathlib import Path
 
-from flask import Flask, abort, after_this_request, request, send_file
+from flask import Flask, abort, after_this_request, redirect, request, send_file
+from werkzeug.utils import secure_filename
 
 import convert
 import matching
 from ratelimit import SlidingWindowLimiter
 
 TOKEN_RE = re.compile(r"[0-9a-f]{32}")
+
+MAX_FEEDBACK_CHARS = 4000
+FEEDBACK_ATTACHMENT_EXTS = {".zip", ".qpat", ".syx", ".bin", ".hex", ".mid", ".midi"}
 
 PERMISSIONS_POLICY = ("camera=(), microphone=(), geolocation=(), payment=(), "
                       "usb=(), serial=(), midi=()")
@@ -54,7 +70,8 @@ def footer(sim_ver: str) -> str:
             '<a href="https://github.com/untergeekDE/Bloridium">github.com/untergeekDE/Bloridium</a>'
             ' &middot; <a href="/privacy">Privacy</a>'
             ' &middot; <a href="https://www.untergeek.de/cc/">Imprint</a>'
-            f' &middot; Bloridium v{convert.CONVERSION_VERSION} &middot; GPL-3.0</footer>')
+            f' &middot; Bloridium v{convert.CONVERSION_VERSION} &middot; GPL-3.0'
+            '<br><a href="/feedback">Feedback - what didn\'t work?</a></footer>')
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -99,9 +116,11 @@ def index_body(score_note: str) -> str:
   <input type="file" name="file" accept=".syx,.bin,.hex,.mid,.midi" required>
   <button type="submit">Convert</button>
 </form>
-<p class="note">Your file is processed in memory. The generated ZIP is deleted
-  after your one-time download (at the latest after one hour). Uploads are not
-  used for training. See <a href="/privacy">Privacy</a>.</p>
+<p class="note">Your file is processed in memory and deleted with the results
+  directory after your one-time download (at the latest after one hour) &ndash;
+  unless you press &ldquo;save for feedback&rdquo; on the results page, which
+  keeps the original and the ZIP for up to seven days. Uploads are not used
+  for training. See <a href="/privacy">Privacy</a>.</p>
 <p class="note"><b>NOTE:</b> Due to a host of technical issues, the converted sound is a very
   crude approximation on what you get on the Blofeld. Use it as a starting point,
   not as a 1:1 representation.</p>
@@ -120,8 +139,15 @@ produced while you use the converter.</p>
 <h2>What we process</h2>
 <ul>
 <li><b>Your upload.</b> The MIDI/SysEx file you select is processed in memory
-to convert it. It is not written to disk and is discarded when the
-conversion finishes.</li>
+to convert it. It is written to disk only temporarily, inside the random
+download-token directory, so that the optional &ldquo;save for feedback&rdquo;
+button on the results page can attach it. That directory &ndash; including the
+original file &ndash; is deleted after the one-time download or at the latest
+after one hour. Only if you press that button is a copy kept longer, as
+feedback for up to seven days (see below).</li>
+<li><b>Mail notification.</b> When feedback is submitted, the operator is
+notified by e-mail containing the message, contact (if given), file names and
+the server reference. The mail never contains an IP address.</li>
 <li><b>Generated files.</b> The ZIP (including <code>report.json</code> with
 sound names, parameters and scores) is stored under a random link only so
 that you can download it. It is deleted as soon as the ZIP has been sent to
@@ -161,9 +187,52 @@ the web server and system logs and are then rotated out.</p>
 <p>The predicted match score is a rough estimate. It is not an automated
 decision with legal effect.</p>
 
+<h2>Feedback</h2>
+<p>If you use the <a href="/feedback">feedback form</a> ("what didn't work?"),
+your message, an optional contact address and an optional attached file (for
+example the converted ZIP or the original dump) are stored on this server under
+a random reference so that the problem can be reproduced and fixed. Feedback
+is kept for up to seven days and then deleted automatically. It is
+<b>not used for training</b>, and no IP address is stored with it. Without an
+attachment, only the text is stored.</p>
+<p>The results page also has a <b>save button</b> (&ldquo;save original +
+converted sounds to server &amp; give feedback&rdquo;): with one click it
+stores your original upload and the converted ZIP under a random reference
+(same seven-day retention as feedback) and opens this form with that reference,
+so you only have to describe what didn't work.</p>
+
 <h2>Changes</h2>
 <p>This page may be updated when the service changes. Last updated:
-22 November 2026.</p>
+13 December 2026.</p>
+"""
+
+
+def _feedback_body(ref: str = "") -> str:
+    """Feedback form. With `ref` (a feedback token created by /save/<token>),
+    the already-saved files are attached and carried through as hidden field."""
+    ref_input = f'<input type="hidden" name="ref" value="{ref}">' if ref else ""
+    ref_note = (f'<p class="note">Your saved files (original upload + converted ZIP) are '
+                f'attached to this feedback &ndash; reference <code>{escape(ref[:8])}</code>.</p>'
+                if ref else "")
+    return f"""
+<h1>Feedback</h1>
+<p class="sub">What didn't work? Tell us &ndash; you can attach the converted file.</p>
+{ref_note}
+<form method="post" action="/feedback" enctype="multipart/form-data">
+  {ref_input}
+  <p><label>What happened, what did you expect?<br>
+    <textarea name="message" rows="6" maxlength="4000" required
+      style="width:100%;font:inherit" placeholder="e.g. A043 sounds wrong after import on the Iridium"></textarea></label></p>
+  <p><label>Attach another file (converted ZIP/.qpat or original dump) &ndash; optional<br>
+    <input type="file" name="file" accept=".zip,.qpat,.syx,.bin,.hex,.mid,.midi"></label></p>
+  <p><label>Contact (e-mail or handle) &ndash; optional, only if you want a reply<br>
+    <input type="text" name="contact" maxlength="200" style="width:100%"></label></p>
+  <button type="submit">Send feedback</button>
+</form>
+<p class="note">Message and attached file are stored on this server under a random
+  reference for up to seven days so the problem can be reproduced &ndash; not used
+  for training, no IP stored. See <a href="/privacy">Privacy</a>.</p>
+<p><a href="/">back</a></p>
 """
 
 
@@ -215,12 +284,67 @@ def create_app() -> Flask:
     app.data_dir = Path(os.environ.get("DATA_DIR") or (Path(__file__).parent / "data"))
     app.data_dir.mkdir(parents=True, exist_ok=True)
     app.ttl_hours = float(os.environ.get("DATA_TTL_HOURS", "1"))
+    app.feedback_ttl_hours = float(os.environ.get("FEEDBACK_TTL_HOURS", "168"))
     app.max_sounds = int(os.environ.get("MAX_SOUNDS", "1024"))
     app.max_messages = int(os.environ.get("MAX_SYSEX_MESSAGES", "4096"))
     app.upload_limiter = SlidingWindowLimiter(
         limit=int(os.environ.get("UPLOAD_RATE_MAX", "10")),
         window_s=float(os.environ.get("UPLOAD_RATE_WINDOW_S", "600")),
     )
+    # Mail notification on new feedback (best effort, see send_feedback_mail).
+    app.mail_to = os.environ.get("FEEDBACK_MAIL_TO", "").strip()
+    app.smtp_host = os.environ.get("SMTP_HOST", "host.containers.internal")  # host via slirp4netns
+    app.smtp_port = int(os.environ.get("SMTP_PORT", "25"))
+    app.mail_from = os.environ.get("MAIL_FROM", "bloridium-web@localhost")
+    app.smtp_starttls = os.environ.get("SMTP_STARTTLS", "0") == "1"
+    app.smtp_user = os.environ.get("SMTP_USER", "")
+    app.smtp_pass = os.environ.get("SMTP_PASS", "")
+    drop = os.environ.get("MAIL_DROP_DIR", "").strip()
+    app.mail_drop_dir = Path(drop) if drop else None
+
+    def send_feedback_mail(fdir: Path, payload: dict) -> None:
+        """Notify the operator about a new feedback entry.
+
+        Best effort: a mail failure is logged but must never fail the
+        request. The mail carries message/contact/file names and the server
+        path of the entry – never an IP address (we do not store one).
+        """
+        if not app.mail_to:
+            return
+        files = payload.get("files") or ([payload["attachment"]] if payload.get("attachment") else [])
+        msg = EmailMessage()
+        msg["Subject"] = f"[bloridium] new feedback {fdir.name[:8]}"
+        msg["From"] = app.mail_from
+        msg["To"] = app.mail_to
+        msg.set_content(
+            "New feedback on the Bloridium converter.\n\n"
+            f"reference: {fdir.name}\n"
+            f"received:  {payload.get('received')}\n"
+            f"contact:   {payload.get('contact') or '-'}\n"
+            f"files:     {', '.join(files) if files else '-'}\n"
+            f"on server: {fdir}\n\n"
+            f"message:\n{payload.get('message') or '(none yet)'}\n")
+        try:
+            if app.mail_drop_dir is not None:
+                # Drop the mail for a host-side submitter (systemd path unit
+                # running `sendmail -t`): local submission is always authorized,
+                # unlike SMTP relay from the container (on the server postfix
+                # mynetworks is loopback-only, so relay from the container's
+                # slirp address is rejected with 554).
+                app.mail_drop_dir.mkdir(parents=True, exist_ok=True)
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                tmp = app.mail_drop_dir / f".{stamp}-{fdir.name[:8]}.{uuid.uuid4().hex}.tmp"
+                tmp.write_bytes(msg.as_bytes())
+                os.replace(tmp, app.mail_drop_dir / f"{stamp}-{fdir.name[:8]}.eml")
+                return
+            with smtplib.SMTP(app.smtp_host, app.smtp_port, timeout=10) as smtp:
+                if app.smtp_starttls:
+                    smtp.starttls()
+                if app.smtp_user:
+                    smtp.login(app.smtp_user, app.smtp_pass)
+                smtp.send_message(msg)
+        except Exception:
+            app.logger.exception("feedback mail could not be sent")
 
     def page(body: str) -> str:
         return PAGE.format(conv=convert.CONVERSION_VERSION, body=body)
@@ -229,19 +353,32 @@ def create_app() -> Flask:
     app._last_cleanup = 0.0
 
     def cleanup():
-        """Delete upload dirs older than the TTL.
+        """Delete upload dirs older than the TTL, feedback older than its TTL.
 
         Several gunicorn workers may run this at the same time, so every
         filesystem step tolerates the other worker having deleted the entry
         first (previously: FileNotFoundError -> HTTP 500 on a random request).
+        The feedback/ container dir itself is never removed here, only its
+        expired entries.
         """
+        feedback_dir = app.data_dir / "feedback"
         cutoff = time.time() - app.ttl_hours * 3600
         for d in list(app.data_dir.iterdir()):
+            if d == feedback_dir:
+                continue
             try:
                 if d.is_dir() and d.stat().st_mtime < cutoff:
                     shutil.rmtree(d, ignore_errors=True)
             except FileNotFoundError:
                 continue
+        if feedback_dir.is_dir():
+            fb_cutoff = time.time() - app.feedback_ttl_hours * 3600
+            for d in list(feedback_dir.iterdir()):
+                try:
+                    if d.is_dir() and d.stat().st_mtime < fb_cutoff:
+                        shutil.rmtree(d, ignore_errors=True)
+                except FileNotFoundError:
+                    continue
 
     @app.before_request
     def _cleanup():
@@ -268,6 +405,114 @@ def create_app() -> Flask:
     def privacy():
         return page(PRIVACY_BODY)
 
+    @app.route("/feedback", methods=["GET", "POST"])
+    def feedback():
+        if request.method == "GET":
+            ref = request.args.get("ref", "")
+            if ref:
+                if not TOKEN_RE.fullmatch(ref) \
+                        or not (app.data_dir / "feedback" / ref / "feedback.json").exists():
+                    abort(404)
+            return page(_feedback_body(ref) + footer(_active_sim_version()))
+
+        allowed, retry_after = app.upload_limiter.allow(client_ip())
+        if not allowed:
+            return (page(f'<p class="err">Too many requests from your address. '
+                         f'Please try again in {retry_after} seconds.</p>'
+                         '<p><a href="/">back</a></p>'), 429,
+                    {"Retry-After": str(retry_after)})
+
+        message = (request.form.get("message") or "").strip()
+        if not message:
+            return page('<p class="err">Please describe what didn\'t work.</p>'
+                        '<p><a href="/feedback">back</a></p>'), 400
+        if len(message) > MAX_FEEDBACK_CHARS:
+            return page(f'<p class="err">Message too long '
+                        f'(limit {MAX_FEEDBACK_CHARS} characters).</p>'
+                        '<p><a href="/feedback">back</a></p>'), 400
+        contact = (request.form.get("contact") or "").strip()[:200]
+
+        # A valid `ref` continues an auto-saved entry (see /save/<token>);
+        # otherwise a new feedback entry is created.
+        ref = (request.form.get("ref") or "").strip()
+        created = False
+        if ref:
+            if not TOKEN_RE.fullmatch(ref):
+                return page('<p class="err">Invalid feedback reference.</p>'
+                            '<p><a href="/feedback">back</a></p>'), 400
+            fdir = app.data_dir / "feedback" / ref
+            if not (fdir / "feedback.json").exists():
+                return page('<p class="err">Unknown feedback reference.</p>'
+                            '<p><a href="/feedback">back</a></p>'), 404
+            payload = json.loads((fdir / "feedback.json").read_text(encoding="utf-8"))
+        else:
+            fdir = app.data_dir / "feedback" / uuid.uuid4().hex
+            fdir.mkdir(parents=True)
+            created = True
+            payload = {"received": None, "message": None, "contact": None, "attachment": None}
+
+        f = request.files.get("file")
+        if f is not None and f.filename:
+            if Path(f.filename).suffix.lower() not in FEEDBACK_ATTACHMENT_EXTS:
+                if created:
+                    shutil.rmtree(fdir, ignore_errors=True)
+                return page('<p class="err">Attachment type not allowed '
+                            '(allowed: ' + ", ".join(sorted(FEEDBACK_ATTACHMENT_EXTS)) + ').</p>'
+                            '<p><a href="/feedback">back</a></p>'), 400
+            attachment = secure_filename(f.filename) or "attachment"
+            f.save(fdir / attachment)
+            payload["attachment"] = attachment
+
+        payload["received"] = datetime.now(timezone.utc).isoformat()
+        payload["message"] = message
+        payload["contact"] = contact or None
+        (fdir / "feedback.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Deliberately no IP address in the stored payload (see /privacy).
+        send_feedback_mail(fdir, payload)
+        return page(f"""
+<h1>Thank you</h1>
+<p>Your feedback was received. Reference: <code>{fdir.name[:8]}</code></p>
+<p class="note">Stored on this server for up to seven days, then deleted
+  automatically. Not used for training. See <a href="/privacy">Privacy</a>.</p>
+<p><a href="/">back</a></p>
+{footer(_active_sim_version())}""")
+
+    @app.post("/save/<token>")
+    def save_for_feedback(token):
+        """One-click save from the results page: copy the original upload and
+        the converted ZIP into a feedback entry, then open /feedback?ref=…
+        so the user only has to describe what didn't work."""
+        if not TOKEN_RE.fullmatch(token):
+            abort(404)
+        tdir = app.data_dir / token
+        if not (tdir / "result.zip").exists():
+            abort(404)
+        allowed, retry_after = app.upload_limiter.allow(client_ip())
+        if not allowed:
+            return (page(f'<p class="err">Too many requests from your address. '
+                         f'Please try again in {retry_after} seconds.</p>'
+                         '<p><a href="/">back</a></p>'), 429,
+                    {"Retry-After": str(retry_after)})
+        fdir = app.data_dir / "feedback" / uuid.uuid4().hex
+        fdir.mkdir(parents=True)
+        files = ["result.zip"]
+        shutil.copy2(tdir / "result.zip", fdir / "result.zip")
+        orig = next((p for p in tdir.iterdir() if p.name.startswith("original-")), None)
+        if orig is not None:
+            shutil.copy2(orig, fdir / orig.name)
+            files.append(orig.name)
+        payload = {
+            "received": datetime.now(timezone.utc).isoformat(),
+            "message": None,
+            "contact": None,
+            "auto_save": True,
+            "files": files,
+        }
+        (fdir / "feedback.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return redirect(f"/feedback?ref={fdir.name}", code=303)
+
     @app.get("/health")
     def health():
         return "ok\n"
@@ -293,6 +538,11 @@ def create_app() -> Flask:
         except convert.UploadError as e:
             return page(f'<p class="err">Invalid upload: {escape(str(e))}</p>'
                         '<p><a href="/">back</a></p>'), 400
+        # Keep the original next to the result so the "save for feedback"
+        # button on the results page can attach it. It is deleted together
+        # with the token dir after the one-time download or after the TTL.
+        orig = secure_filename(f.filename) or "original"
+        (app.data_dir / report["token"] / f"original-{orig}").write_bytes(data)
         return page(_results_html(report))
 
     @app.get("/download/<token>")
@@ -330,7 +580,7 @@ def create_app() -> Flask:
     @app.after_request
     def _headers(response):
         response.headers.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
-        if request.endpoint in {"upload", "download"}:
+        if request.endpoint in {"upload", "download", "feedback", "save_for_feedback"}:
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -373,7 +623,14 @@ def _results_html(report: dict) -> str:
   (similarity {escape(report.get('similarity_version', ''))}, {matcher}{model})</p>
 <p><a href="/download/{report['token']}"><button>Download ZIP ({escape(report['zip_name'])})</button></a></p>
 <p class="note">One-time download: the ZIP is deleted from the server after it
-has been sent, and at the latest after one hour. report.json is inside the ZIP.</p>
+has been sent, and at the latest after one hour. report.json is inside the ZIP.
+Keep this page open if you would like to give feedback and save your sounds to
+the server for comparison.</p>
+<form method="post" action="/save/{report['token']}" style="margin:.4rem 0">
+  <button type="submit">Save original + converted sounds to server &amp; give feedback</button>
+</form>
+<p>Something not right with the conversion? <a href="/feedback">Feedback - what didn't work?</a>
+&ndash; you can attach the converted ZIP there.</p>
 <table><tr><th>Loc</th><th>Name</th><th>Category</th><th>Score</th><th></th>
 <th>not in MIDI map</th></tr>
 {''.join(rows)}

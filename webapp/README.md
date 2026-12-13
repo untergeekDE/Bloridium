@@ -130,7 +130,27 @@ The public instance serves `/privacy`. The short version:
 - The generated ZIP/`report.json` is kept only for the one-time download and
   deleted immediately afterwards; if it is never downloaded, the background
   cleanup deletes it after `DATA_TTL_HOURS=1`.
+- Feedback (`/feedback`, linked in the footer as "Feedback - what didn't
+  work?"): the message, an optional contact and an optional attached file
+  (converted ZIP/.qpat or original dump) are stored under a random reference in
+  `<DATA_DIR>/feedback/<token>/feedback.json` + attachment, so the problem can
+  be reproduced. Kept for up to `FEEDBACK_TTL_HOURS` (default 168 h = 7 days),
+  then deleted by the same cleanup. No IP address is stored with feedback;
+  feedback is not used for training.
+- The results page has a **save button** (`POST /save/<token>`, next to the
+  one-time download): it copies the original upload and `result.zip` from the
+  download-token dir into a new feedback entry and redirects to
+  `/feedback?ref=<token>`, where the user only adds the message. To make this
+  possible, `/upload` also writes the original file into the token dir as
+  `original-<name>` – it is deleted with that dir after the one-time download
+  or after `DATA_TTL_HOURS` like everything else.
 - Uploads are not used for training.
+- New feedback triggers an e-mail to the operator (if `FEEDBACK_MAIL_TO` is
+  set): message, contact, file names and the server reference – never an IP.
+  Mail is sent best-effort via SMTP (`SMTP_HOST`, default
+  `host.containers.internal` = host through rootless-podman slirp4netns; slirp
+  redirects it to host loopback, so the host postfix sees the client as
+  127.0.0.1 and relays); a mail failure is logged, never fails the request.
 - There are no cookies, analytics, or third-party assets.
 - Uploads are capped at 1024 sounds/4096 SysEx messages and rate-limited per
   IP (default 10 uploads / 10 minutes, per worker; Apache/network limits can
@@ -164,8 +184,23 @@ python3 -m pytest tests/test_webapp.py -q
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DATA_DIR` | `./data` or `/data` in the container | Artifacts (ZIP/report) per upload token |
+| `DATA_DIR` | `./data` or `/data` in the container | Artifacts (ZIP/report) per upload token; feedback under `feedback/<token>/` |
 | `DATA_TTL_HOURS` | `1` | Maximum retention if a download never happens |
+| `FEEDBACK_TTL_HOURS` | `168` | Retention of feedback submissions (7 days) |
+| `FEEDBACK_MAIL_TO` | *(empty)* | Operator address for feedback notification mail; empty = off |
+| `SMTP_HOST` / `SMTP_PORT` | `host.containers.internal` / `25` | Relay (host postfix via slirp host alias) |
+| `MAIL_FROM` | `bloridium-web@localhost` | Envelope/header sender |
+| `SMTP_STARTTLS` | `0` | `1` to STARTTLS before auth |
+| `SMTP_USER` / `SMTP_PASS` | *(empty)* | Optional SMTP auth |
+| `MAIL_DROP_DIR` | *(empty)* | If set, mails are written as `.eml` there (atomic) for a host-side submitter instead of SMTP |
+
+Mail delivery on the server: postfix `mynetworks` is loopback-only, so SMTP
+relay from the container is rejected (554). Instead the container drops the
+mail into `/data/mail-out` (= `~/bloridium-web-data/mail-out` on the host) and
+a user-level systemd path/timer unit (`bloridium-mail.path` / `.timer` ->
+`bloridium-mail.service`, script `~/.local/bin/bloridium-mail-submit.sh`)
+submits it with `/usr/sbin/sendmail -i -t` (local submission is always
+authorized). Submitted mails land in `mail-sent/`, failures in `mail-failed/`.
 | `CLEANUP_INTERVAL_S` | `30` | Cleanup sweep interval (background thread + request throttle) |
 | `BLORIDIUM_CLEANUP_THREAD` | `1` | Set to `0` to disable the background cleanup thread (tests) |
 | `MAX_SOUNDS` | `1024` | Maximum SNDD sounds converted per upload |
