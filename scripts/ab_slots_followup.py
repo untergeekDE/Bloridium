@@ -45,8 +45,10 @@ NOTE_HZ = 261.63
 
 # (loc, iridium slot, capture duration s, bf dump, discriminator)
 TAKES = [
-    ("A001", 300, 6.0, "dumps/banks/A/A001.bin", {"MatrixAmount21": 0.882}),
-    ("A002", 301, 6.0, "dumps/banks/A/A002.bin", {"MatrixAmount21": 0.882}),
+    ("A001", 300, 6.0, "dumps/banks/A/A001.bin",
+     {"MatrixAmount21": 0.540, "MatrixAmount22": 0.544}),
+    ("A002", 301, 6.0, "dumps/banks/A/A002.bin",
+     {"MatrixAmount21": 0.540}),
     ("E002", 201, 4.0, "dumps/banks/E/E002.bin",
      {"MatrixAmount1": 0.5, "MatrixControlAmount1": 0.449}),
 ]
@@ -106,6 +108,10 @@ def metrics(x: np.ndarray, hop_ms=46) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--takes", default="A001,A002,E002")
+    ap.add_argument("--wheel", default=None, type=int,
+                    help="CC1 value sent to BOTH devices after the loads "
+                    "(measurement config); default: no CC1 at all (physical "
+                    "wheel test)")
     args = ap.parse_args(argv)
 
     bl = midi.connect("blofeld")
@@ -116,7 +122,7 @@ def main(argv=None) -> int:
             if loc not in args.takes.split(","):
                 continue
             sd = bd.parse_sndd((REPO / dump).read_bytes())["sdata"]
-            print(f"== {loc} slot {slot} ({dur}s, kein CC1 von uns!)",
+            print(f"== {loc} slot {slot} ({dur}s, CC1={'none' if args.wheel is None else args.wheel})",
                   flush=True)
             R.load_patch(irr, slot)
             time.sleep(0.5)
@@ -130,6 +136,9 @@ def main(argv=None) -> int:
                 bl.control_change(7, 127, channel=ch)
             if M.load_sndd_actual(bl, sd) is None:
                 raise SystemExit("Blofeld readback failed")
+            if args.wheel is not None:
+                bl.control_change(1, args.wheel, channel=BLO_CH)
+                irr_midi.control_change(1, args.wheel, channel=IRR_CH)
             time.sleep(0.2)
             bl.note_on(note=NOTE, velocity=100, channel=BLO_CH)
             irr_midi.note_on(note=NOTE, velocity=100, channel=IRR_CH)
