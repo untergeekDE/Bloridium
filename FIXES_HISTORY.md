@@ -7,6 +7,43 @@ Test baseline on Linux without private data: 200 passed / 46 failed / 17 errors.
 All remaining failures come from the missing `dumps/` and `recordings/` data. The full
 suite is run on the measurement machine (item 11).
 
+## Release 0.7.8 (2026-12-06) — Filter-N-Mod-Tiefenskala + LFO-Speed-Anker (A001/A002)
+
+**Nutzer-Befunde nach dem 0.7.7-Import (Slots 300/301, `scripts/ab_slots_followup.py`):**
+
+- **E001 @ 200:** „OK jetzt" — die einheitliche 1/4-Viertelung des Modwheels
+  ist vom Ohr bestätigt.
+- **A001/A002 @ 300/301:** Hardwired `Filter N Mod`-Zeilen mit Nicht-Wheel-
+  Quellen (LFO 1 raw 103 bei beiden, Velocity raw 107 in A001) standen mit
+  VOLLEM `amt_bipolar` im Iridium (Display +76,4 %) — Nutzer-Ohr: „extrem zu
+  stark, eher 8 % maximal". Der Blofeld-F-mod-Cutoff-Bereich ist ~10× kleiner
+  als der Iridium-Matrix-Cutoff-Bereich → `FILTER_MOD_AMOUNT_SCALE = 0.105`
+  für Nicht-Wheel-Quellen (raw 103 → +8,0 %, raw 107 → +8,8 % Display).
+  Wheel-Quellen behalten die 1/4 (E003 raw 111 war gemessener Match; A001/
+  A002 row 21 sind LFO-Quellen).
+- **LFO-Speed-Tabelle (T6):** Drei neue Device-vs-Blofeld-Anker am vollen
+  Sound (Vibrato-Sonde über die LFO×MW-Zeilen): raw 50 → bf 5,29 Hz (E002;
+  alt 0.467 → irr 4,70 = −11 %), raw 58 → bf 9,63 Hz (A001; alt 0.535 → irr
+  8,14 = −16 %), raw 35 → bf ~1,6 Hz (A002; Alt-Interpolation ~+18 % zu
+  schnell — deckt sich mit Q1s raw-36-Notiz). Anker (35, 0.334), (50, 0.481),
+  (58, 0.555), (60, 0.574); die LfoNSpeed-Achse ist log-linear (~8,1 ln-Hz
+  pro Parametereinheit).
+- **Methodik:** A001s vermeintliche „1,29 Hz"-Blofeld-LFO-Rate war ein
+  Detune-Beat-Artefakt der Zentroid-Trajektorie — die Vibrato-Sonde (bf-Wheel
+  auf, Pitch-Trajektorie) ist der saubere LFO-Ratenmesser. Parser-Label
+  „N bars" ist die CLOCKED-Anzeige (LFO_CLOCKS-Tabelle): „24 bars" = raw 58,
+  „128 bars" = raw 35 — nicht mit dem freien Speed-Byte verwechseln.
+- **Offen (Queue Q8):** Random (Blofeld) vs S&H (Iridium): Nutzer-Erfahrung,
+  dass S&H für den Blofeld-Random-Charakter deutlich höher getaktet werden
+  muss — für A002 (raw 35, ~1,6 Hz) stimmen die Raten laut Messung ungefähr;
+  der Charakter (geglätteter Random-Walk vs. harte S&H-Stufen) braucht eine
+  eigene Sonde. Filter-N-FM-Zeilen und Nicht-Wheel-Matrix-Cutoff-Zeilen
+  tragen die 0.105 noch nicht (kein Anker).
+- Tests: `test_filter_mod_scale_a001_a002_ear_2026_12_06` (+8,0 %/+8,8 %
+  Display, E003-Wheel-Regression), `test_lfo_speed_anchors_2026_12_06`,
+  Survey-Anker-Test aktualisiert, E050-Hardwired-Asserts auf die Skala
+  umgezogen; Suite 529 passed.
+
 ## Release 0.7.7 (2026-12-06) — Wheel-Zeilen zurück auf einheitlich 1/4 (Ohr-Urteil)
 
 **Befund nach dem don_solaris_v5-Import:** Die 1/16-Skalierung der Wheel→Cutoff-

@@ -446,6 +446,17 @@ WHEEL_SRC_AMOUNT_SCALE = 0.25
 # 0.15 = Blofeld level at CA 0.5).
 MODWHEEL_PRODUCT_CA_SCALE = 1.0
 
+# Blofeld hard-wired "Filter N Mod" (cutoff): NON-wheel sources. User ear
+# 2026-12-06 (A001/A002 @ slots 300/301 after the 0.7.7 import): raw 103
+# (dev 0.382) reads +76.4% on the Iridium matrix display while the Blofeld
+# patch's audible effect corresponds to ~8% max -> scale the deviation by
+# 0.105 (raw 103 -> +8.0% display; A001 row 22 Velocity raw 107 -> +8.8%).
+# Wheel sources keep WHEEL_SRC_AMOUNT_SCALE (E003 raw 111 was measured as a
+# match at 1/4 - the static wheel mod sits at a different operating point).
+# Per-sound operating-point dependence and the Filter N FM rows are the open
+# follow-up (CALIBRATE fix queue).
+FILTER_MOD_AMOUNT_SCALE = 0.105
+
 # Blofeld Modifier products A x B -> Iridium product row (Src=A, Ctrl=B,
 # MatrixAmount neutral, row amount in the ControlAmount). The ControlAmount
 # needs ~6x the deviation of amt_bipolar() to match the Blofeld row depth
@@ -632,7 +643,14 @@ def envelope_time_norm(stage: str, raw) -> float:
 # T6 LFO free speed: norm() was 2-4x too slow; anchors from the A7 curves.
 # Below raw 20 clamped (slowest measured point); above raw 60 extrapolated and
 # clamped to 1.0 (raw 70/80 are edge - the IR sweep must be extended there).
-LFO_SPEED_ANCHORS = ((20, 0.247), (30, 0.316), (40, 0.396), (50, 0.467), (60, 0.552))
+# Device-vs-Blofeld re-anchors 2026-12-06 (ab_slots_followup, full sounds,
+# vibrato/centroid probes): raw 35 -> bf ~1.6 Hz (A002 Random; the old interp
+# ran ~+18% too fast - consistent with Q1's raw-36 note), raw 50 -> bf 5.29 Hz
+# (E002; old 0.467 ran 4.70 = -11%), raw 58 -> bf 9.63 Hz (A001; old 0.535 ran
+# 8.14 = -16%). The device LfoNSpeed axis is log-linear (~8.1 ln-Hz per param
+# unit), so the true anchors spread wider than the old line above raw 40.
+LFO_SPEED_ANCHORS = ((20, 0.247), (30, 0.316), (35, 0.334), (40, 0.396),
+                     (50, 0.481), (58, 0.555), (60, 0.574))
 
 
 def lfo_speed_norm(raw) -> float:
@@ -1393,8 +1411,19 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                 if n == 2 and seriell and not f2_bypass:
                     d_disp = "DF Amount"   # serial: F2 lives in the DigiFormer (P1-2)
             if s_disp:
-                mrow_resolved(hw, s_disp, ctrl_disp, product, d_disp,
-                              p[f"Filter {n} Mod Amount"])
+                amt_raw = p[f"Filter {n} Mod Amount"]
+                if s_disp == "Wheel":
+                    # wheel source: the mrow wheel branch quarters it
+                    mrow_resolved(hw, s_disp, ctrl_disp, product, d_disp,
+                                  amt_raw)
+                else:
+                    # non-wheel sources: the Blofeld Filter N Mod cutoff range
+                    # is ~10x smaller than the Iridium matrix cutoff range
+                    # (user ear 2026-12-06, A001/A002 slots 300/301)
+                    mrow_resolved(hw, s_disp, ctrl_disp, product, d_disp,
+                                  amt_raw,
+                                  plain_amt=0.5 + FILTER_MOD_AMOUNT_SCALE
+                                  * (amt_bipolar(amt_raw) - 0.5))
                 if approx:
                     unmapped.append(f"Approx: Filter {n} Mod: {approx.split(': ', 1)[-1]}")
             else:

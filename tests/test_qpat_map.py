@@ -219,15 +219,19 @@ def test_e050_comb_first_f1_comb_moves_to_former_before_filter():
     assert mw_df and mw_df[0]["Amount"][0] == pytest.approx(
         0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(101) - 0.5))
     # hard-wired remap: F1 Mod (LFO 1, amt 78) -> DF Amount; F2 Mod (LFO 2, amt 42)
-    # -> Filter1 Cutoff (full amount: DF rows are NOT warp-scaled)
+    # -> Filter1 Cutoff. Non-wheel Filter N Mod sources carry the 0.105 scale
+    # (user ear 2026-12-06, A001/A002: the Blofeld F-mod cutoff range is ~10x
+    # smaller than the Iridium matrix cutoff range)
     lfo1_df = [r for r in rows.values()
                if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["LFO 1"]
                and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
-    assert lfo1_df and lfo1_df[0]["Amount"][0] == pytest.approx(qpat_map.amt_bipolar(78))
+    assert lfo1_df and lfo1_df[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.FILTER_MOD_AMOUNT_SCALE * (qpat_map.amt_bipolar(78) - 0.5))
     lfo2_f1 = [r for r in rows.values()
                if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["LFO 2"]
                and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Filter1 Cutoff"]]
-    assert lfo2_f1 and lfo2_f1[0]["Amount"][0] == pytest.approx(qpat_map.amt_bipolar(42))
+    assert lfo2_f1 and lfo2_f1[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.FILTER_MOD_AMOUNT_SCALE * (qpat_map.amt_bipolar(42) - 0.5))
     # osc destination: balance 0 = all F1 -> enter at the Former (22)
     assert ov["Osc1Destination"][0] == pytest.approx(22.0)
     # the noise osc (slot 3, noise balance 0) enters at the Former as well
@@ -1132,6 +1136,71 @@ def test_e001_lfo2_wf_warp_amount_is_quarter_deviation():
     for r in warp.values():
         assert r["Src"][0] == qpat_map.MATRIX_SRC["LFO 2"]
         assert r["Amount"][0] == pytest.approx(expected)
+
+
+def test_filter_mod_scale_a001_a002_ear_2026_12_06():
+    # User ear after the 0.7.7 import (A001/A002 @ slots 300/301): the
+    # hard-wired Filter N Mod rows with NON-wheel sources read +76.4% on
+    # the Iridium matrix display (full amt_bipolar(raw 103)) while the
+    # Blofeld patch's audible effect is ~8% max -> FILTER_MOD_AMOUNT_SCALE
+    # 0.105 (raw 103 -> +8.0% display, raw 107 -> +8.8%).
+    # A001 JMX jun. (serial): F1 Mod = LFO 1 raw 103 -> Filter1 Cutoff,
+    # F2 Mod = Velocity raw 107 -> DF Amount (serial remap).
+    parsed = bd.parse_sndd((REPO / "dumps/banks/A/A001.bin").read_bytes())
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    rows = _rows(ov)
+    f1 = [r for r in rows.values()
+          if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["LFO 1"]
+          and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Filter1 Cutoff"]]
+    assert f1 and f1[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.FILTER_MOD_AMOUNT_SCALE
+        * (qpat_map.amt_bipolar(103) - 0.5))
+    assert (f1[0]["Amount"][0] - 0.5) * 200 == pytest.approx(8.0, abs=0.2)
+    vel_df = [r for r in rows.values()
+              if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Velocity"]
+              and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
+    assert vel_df and vel_df[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.FILTER_MOD_AMOUNT_SCALE
+        * (qpat_map.amt_bipolar(107) - 0.5))
+    # A002 JMX sen.: same F1 Mod = LFO 1 raw 103 (Random -> S&H shape)
+    parsed = bd.parse_sndd((REPO / "dumps/banks/A/A002.bin").read_bytes())
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    rows = _rows(ov)
+    f1 = [r for r in rows.values()
+          if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["LFO 1"]
+          and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Filter1 Cutoff"]]
+    assert f1 and f1[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.FILTER_MOD_AMOUNT_SCALE
+        * (qpat_map.amt_bipolar(103) - 0.5))
+    # E003 regression: the hard-wired WHEEL row keeps the 1/4 (not the
+    # Filter-Mod scale) - measured match (bf 427->1537 Hz vs irr 320->1343)
+    parsed = bd.parse_sndd((REPO / "dumps/banks/E/E003.bin").read_bytes())
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    hw = [r for r in _rows(ov).values()
+          if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
+          and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Filter1 Cutoff"]]
+    assert hw and hw[0]["Amount"][0] == pytest.approx(
+        0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(111) - 0.5))
+
+
+def test_lfo_speed_anchors_2026_12_06():
+    # Device-vs-Blofeld re-anchors (ab_slots_followup): raw 35 -> A002
+    # Random ~1.6 Hz bf (old interp +18% too fast), raw 50 -> E002 5.29 Hz
+    # bf (old -11%), raw 58 -> A001 9.63 Hz bf (old -16%). The device
+    # LfoNSpeed axis is log-linear; the anchor curve steepens above raw 40.
+    assert qpat_map.lfo_speed_norm(35) == pytest.approx(0.334, abs=0.002)
+    assert qpat_map.lfo_speed_norm(50) == pytest.approx(0.481, abs=0.002)
+    assert qpat_map.lfo_speed_norm(58) == pytest.approx(0.555, abs=0.002)
+    # monotone across the measured range (below raw 20 the curve clamps)
+    vals = [qpat_map.lfo_speed_norm(r) for r in range(20, 64)]
+    assert all(b > a for a, b in zip(vals, vals[1:]))
+    # A001/A002 emitted values follow the anchors
+    parsed = bd.parse_sndd((REPO / "dumps/banks/A/A001.bin").read_bytes())
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    assert ov["Lfo1Speed"][0] == pytest.approx(qpat_map.lfo_speed_norm(58))
+    parsed = bd.parse_sndd((REPO / "dumps/banks/A/A002.bin").read_bytes())
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    assert ov["Lfo1Speed"][0] == pytest.approx(qpat_map.lfo_speed_norm(35))
 
 
 def test_wheel_scaling_e001_e002_e003_ab_2026_12_06():

@@ -5,7 +5,8 @@ Used by pyproject.toml (dynamic version), the CLI (--version), the web app
 imports so the web app can read it without loading the package.
 """
 
-__version__ = "0.7.7"  # 2026-12-06: wheel rows back to uniform 1/4 (ear verdict; 0.7.6's cutoff 1/16 was inaudible)
+__version__ = "0.7.8"  # 2026-12-06: Filter-N-Mod non-wheel rows 0.105 scale (user ear 8%); LFO speed re-anchors raw 35/50/58
+# 0.7.7 (2026-12-06): wheel rows back to uniform 1/4 (ear verdict; 0.7.6's cutoff 1/16 was inaudible)
 # 0.7.6 (2026-12-06): wheel-cutoff matrix rows 1/16; LFOx{MW,Press} product form A=0.5 + CA scale (phantom vibrato fix)
 # 0.7.5 (2026-12-06): Modifier products -> exact matrix Ctrl product rows (E048); fallback Source A
 # 0.7.4 (2026-12-02): LFO byte split - Clocked -> LfoNSync (tempo), Sync -> LfoNGlobal (shared LFO)

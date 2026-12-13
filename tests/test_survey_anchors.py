@@ -25,9 +25,13 @@ def _parsed(param_fixes=None, sdata_fixes=None):
 
 
 # --- T6: LFO free speed Hz bridge (IR was 2-4x too slow under norm()) ---
+# raw 50/60 re-anchored 2026-12-06 (ab_slots_followup, device-vs-Blofeld on
+# full sounds: raw 50 -> bf 5.29 Hz, raw 58 -> bf 9.63 Hz; the old line was
+# ~11-16% too slow above raw 40 and ~18% too fast at raw 35-36)
 
-@pytest.mark.parametrize("raw,expected", [(20, 0.247), (30, 0.316), (40, 0.396),
-                                          (50, 0.467), (60, 0.552)])
+@pytest.mark.parametrize("raw,expected", [(20, 0.247), (30, 0.316), (35, 0.334),
+                                         (40, 0.396), (50, 0.481), (58, 0.555),
+                                         (60, 0.574)])
 def test_t6_lfo_speed_anchors(raw, expected):
     assert qm.lfo_speed_norm(raw) == pytest.approx(expected, abs=1e-9)
 
