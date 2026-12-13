@@ -130,6 +130,20 @@ The public instance serves `/privacy`. The short version:
 - The generated ZIP/`report.json` is kept only for the one-time download and
   deleted immediately afterwards; if it is never downloaded, the background
   cleanup deletes it after `DATA_TTL_HOURS=1`.
+- Feedback (`/feedback`, linked in the footer as "Feedback - what didn't
+  work?"): the message, an optional contact and an optional attached file
+  (converted ZIP/.qpat or original dump) are stored under a random reference in
+  `<DATA_DIR>/feedback/<token>/feedback.json` + attachment, so the problem can
+  be reproduced. Kept for up to `FEEDBACK_TTL_HOURS` (default 168 h = 7 days),
+  then deleted by the same cleanup. No IP address is stored with feedback;
+  feedback is not used for training.
+- The results page has a **save button** (`POST /save/<token>`, next to the
+  one-time download): it copies the original upload and `result.zip` from the
+  download-token dir into a new feedback entry and redirects to
+  `/feedback?ref=<token>`, where the user only adds the message. To make this
+  possible, `/upload` also writes the original file into the token dir as
+  `original-<name>` – it is deleted with that dir after the one-time download
+  or after `DATA_TTL_HOURS` like everything else.
 - Uploads are not used for training.
 - There are no cookies, analytics, or third-party assets.
 - Uploads are capped at 1024 sounds/4096 SysEx messages and rate-limited per
@@ -164,8 +178,9 @@ python3 -m pytest tests/test_webapp.py -q
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DATA_DIR` | `./data` or `/data` in the container | Artifacts (ZIP/report) per upload token |
+| `DATA_DIR` | `./data` or `/data` in the container | Artifacts (ZIP/report) per upload token; feedback under `feedback/<token>/` |
 | `DATA_TTL_HOURS` | `1` | Maximum retention if a download never happens |
+| `FEEDBACK_TTL_HOURS` | `168` | Retention of feedback submissions (7 days) |
 | `CLEANUP_INTERVAL_S` | `30` | Cleanup sweep interval (background thread + request throttle) |
 | `BLORIDIUM_CLEANUP_THREAD` | `1` | Set to `0` to disable the background cleanup thread (tests) |
 | `MAX_SOUNDS` | `1024` | Maximum SNDD sounds converted per upload |

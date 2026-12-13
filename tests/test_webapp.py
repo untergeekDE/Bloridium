@@ -215,6 +215,11 @@ def test_flask_routes(core, sample_sdata, tmp_path, monkeypatch):
     assert f"similarity v{V}".encode() in r.data
     # 2026-11-21: "mapped" column removed, unmapped labelled "not in MIDI map"
     assert b"not in MIDI map" in r.data and b"<th>mapped</th>" not in r.data
+    # results page links to the feedback page (footer + explicit line)
+    assert r.data.count(b'href="/feedback"') >= 2
+    # save-for-feedback button + augmented one-time-download disclaimer
+    assert b"Keep this page open if you would like to give feedback" in r.data
+    assert b'action="/save/' in r.data
 
     token = None
     for line in r.data.decode().splitlines():
@@ -222,6 +227,9 @@ def test_flask_routes(core, sample_sdata, tmp_path, monkeypatch):
             token = line.split("/download/")[1].split('"')[0]
             break
     assert token
+    # the original upload is kept in the token dir for the save-for-feedback
+    # button (deleted together with the dir after the one-time download)
+    assert (tmp_path / token / "original-bank-a.syx").exists()
     # The standalone report route was removed; report.json is inside the ZIP.
     assert client.get(f"/report/{token}").status_code == 404
     r = client.get(f"/download/{token}")
@@ -357,6 +365,222 @@ def test_privacy_page(tmp_path, monkeypatch):
     home = client.get("/")
     assert b'href="/privacy"' in home.data
     assert b"untergeek.de/cc/" in home.data
+
+
+def test_feedback_footer_link_and_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    home = client.get("/")
+    assert b'href="/feedback"' in home.data
+    assert b"Feedback - what didn't work?" in home.data
+    r = client.get("/feedback")
+    assert r.status_code == 200
+    assert b'name="message"' in r.data and b'name="file"' in r.data
+    assert b'href="/feedback"' in r.data  # footer line on the feedback page too
+    assert b'href="/privacy"' in r.data
+
+
+def test_feedback_post_stores_message_and_attachment(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    r = client.post("/feedback", data={
+        "message": "A043 sounds wrong after import",
+        "contact": "jan@example.org",
+        "file": (io.BytesIO(b"PK\x03\x04fake-zip"), "My Result.zip"),
+    }, content_type="multipart/form-data")
+    assert r.status_code == 200
+    assert b"Reference" in r.data
+    assert r.headers["Cache-Control"] == "no-store"
+    fb_dir = tmp_path / "feedback"
+    entries = list(fb_dir.iterdir())
+    assert len(entries) == 1
+    token_dir = entries[0]
+    assert len(token_dir.name) == 32
+    payload = json.loads((token_dir / "feedback.json").read_text(encoding="utf-8"))
+    assert payload["message"] == "A043 sounds wrong after import"
+    assert payload["contact"] == "jan@example.org"
+    assert payload["attachment"] == "My_Result.zip"  # secure_filename
+    assert (token_dir / "My_Result.zip").read_bytes() == b"PK\x03\x04fake-zip"
+    assert "received" in payload
+    # no IP address stored with the feedback (privacy promise)
+    assert not any("ip" in k.lower() or "addr" in k.lower() for k in payload)
+    # the reference shown on the page matches the stored dir
+    assert token_dir.name[:8].encode() in r.data
+
+
+def test_feedback_post_message_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    r = client.post("/feedback", data={"message": "just text"},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200
+    token_dir = next((tmp_path / "feedback").iterdir())
+    payload = json.loads((token_dir / "feedback.json").read_text(encoding="utf-8"))
+    assert payload["attachment"] is None and payload["contact"] is None
+    assert list(token_dir.iterdir()) == [token_dir / "feedback.json"]
+
+
+def test_feedback_validation(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    r = client.post("/feedback", data={"message": "   "},
+                    content_type="multipart/form-data")
+    assert r.status_code == 400
+    r = client.post("/feedback", data={"message": "x" * 4001},
+                    content_type="multipart/form-data")
+    assert r.status_code == 400 and b"too long" in r.data
+    r = client.post("/feedback", data={"message": "hi",
+                                       "file": (io.BytesIO(b"<html>"), "evil.html")},
+                    content_type="multipart/form-data")
+    assert r.status_code == 400 and b"not allowed" in r.data
+    fb = tmp_path / "feedback"
+    assert not fb.exists() or not any(fb.iterdir())
+
+
+def test_feedback_rate_limited(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    monkeypatch.setenv("UPLOAD_RATE_MAX", "1")
+    monkeypatch.setenv("UPLOAD_RATE_WINDOW_S", "600")
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    r = client.post("/feedback", data={"message": "first"},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200
+    r = client.post("/feedback", data={"message": "second"},
+                    content_type="multipart/form-data")
+    assert r.status_code == 429
+    assert int(r.headers["Retry-After"]) >= 1
+
+
+def test_cleanup_keeps_feedback_dir_and_expires_old_entries(tmp_path, monkeypatch):
+    import os
+    import time
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    app = create_app()
+    fb_dir = tmp_path / "feedback"
+    entry = fb_dir / ("c" * 32)
+    entry.mkdir(parents=True)
+    (entry / "feedback.json").write_text("{}")
+    app.cleanup()  # artifact TTL (1 h) must not touch feedback entries
+    assert entry.exists() and fb_dir.exists()
+    past = time.time() - (app.feedback_ttl_hours + 1) * 3600
+    os.utime(entry, (past, past))
+    app.cleanup()
+    assert not entry.exists()
+    assert fb_dir.exists()  # the feedback container dir itself is kept
+
+
+def test_privacy_mentions_feedback(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    app = create_app()
+    app.data_dir = tmp_path
+    body = app.test_client().get("/privacy").data.decode()
+    assert 'href="/feedback"' in body
+    assert "seven days" in body
+    assert "not used for training" in body
+    assert "save button" in body  # auto-save on the results page is documented
+    assert "13 December 2026" in body
+
+
+def test_save_button_copies_original_and_result_then_opens_feedback(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    token = "a" * 32
+    tdir = tmp_path / token
+    tdir.mkdir()
+    (tdir / "result.zip").write_bytes(b"PK-zip")
+    (tdir / "original-bank-a.syx").write_bytes(b"\xf0orig\xf7")
+    r = client.post(f"/save/{token}")
+    assert r.status_code == 303
+    loc = r.headers["Location"]
+    assert loc.startswith("/feedback?ref=")
+    fref = loc.split("ref=")[1]
+    assert len(fref) == 32
+    fdir = tmp_path / "feedback" / fref
+    assert (fdir / "result.zip").read_bytes() == b"PK-zip"
+    assert (fdir / "original-bank-a.syx").read_bytes() == b"\xf0orig\xf7"
+    payload = json.loads((fdir / "feedback.json").read_text(encoding="utf-8"))
+    assert payload["auto_save"] is True and payload["message"] is None
+    assert set(payload["files"]) == {"result.zip", "original-bank-a.syx"}
+    # the download token dir is untouched: one-time download still works
+    assert (tdir / "result.zip").exists()
+    # the feedback page opens with the reference attached
+    r = client.get(loc)
+    assert r.status_code == 200
+    assert f'name="ref" value="{fref}"'.encode() in r.data
+    assert fref[:8].encode() in r.data
+
+
+def test_save_button_404_and_rate_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    monkeypatch.setenv("UPLOAD_RATE_MAX", "1")
+    monkeypatch.setenv("UPLOAD_RATE_WINDOW_S", "600")
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    assert client.post("/save/xyz").status_code == 404
+    assert client.post("/save/" + "b" * 32).status_code == 404  # no such dir
+    token = "c" * 32
+    tdir = tmp_path / token
+    tdir.mkdir()
+    assert client.post(f"/save/{token}").status_code == 404  # no result.zip yet
+    (tdir / "result.zip").write_bytes(b"PK")
+    assert client.post(f"/save/{token}").status_code == 303
+    r = client.post(f"/save/{token}")  # limiter now exhausted
+    assert r.status_code == 429
+    assert int(r.headers["Retry-After"]) >= 1
+
+
+def test_feedback_post_with_ref_merges_into_autosave(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    token = "d" * 32
+    tdir = tmp_path / token
+    tdir.mkdir()
+    (tdir / "result.zip").write_bytes(b"PK-zip")
+    (tdir / "original-x.syx").write_bytes(b"\xf0x\xf7")
+    fref = client.post(f"/save/{token}").headers["Location"].split("ref=")[1]
+    fdir = tmp_path / "feedback" / fref
+    r = client.post("/feedback", data={"message": "A043 sounds wrong", "ref": fref},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200 and fref[:8].encode() in r.data
+    payload = json.loads((fdir / "feedback.json").read_text(encoding="utf-8"))
+    assert payload["message"] == "A043 sounds wrong"
+    assert payload["auto_save"] is True
+    assert set(payload["files"]) == {"result.zip", "original-x.syx"}
+    # auto-saved files survive the merge
+    assert (fdir / "result.zip").exists() and (fdir / "original-x.syx").exists()
+    # invalid / unknown references are rejected cleanly
+    r = client.post("/feedback", data={"message": "x", "ref": "zz"},
+                    content_type="multipart/form-data")
+    assert r.status_code == 400
+    r = client.post("/feedback", data={"message": "x", "ref": "e" * 32},
+                    content_type="multipart/form-data")
+    assert r.status_code == 404
+    assert client.get("/feedback?ref=zz").status_code == 404
+    assert client.get("/feedback?ref=" + "e" * 32).status_code == 404
 
 
 def test_result_and_download_no_store(core, sample_sdata, tmp_path, monkeypatch):
