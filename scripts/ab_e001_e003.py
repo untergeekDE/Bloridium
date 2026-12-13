@@ -68,6 +68,11 @@ E001 = {
         "current": {},
         "quarter": {"MatrixAmount1": 0.4722, "MatrixAmount2": 0.4722},
         "stale":   {"MatrixAmount1": 0.0555, "MatrixAmount2": 0.0555},
+        # 2026-12-06 ear follow-up: 1/16 (0.4722) audibly too weak (rms only
+        # -0.2 dB vs bf -2.4, spectral travel -84 vs -151 Hz from a darker
+        # base) -> candidates between 1/16 and the 1/4 of 0.7.3
+        "eighth":  {"MatrixAmount1": 0.4444, "MatrixAmount2": 0.4444},
+        "three16": {"MatrixAmount1": 0.4167, "MatrixAmount2": 0.4167},
     },
     "estimator": "centroid",
 }

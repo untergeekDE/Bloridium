@@ -426,15 +426,11 @@ WHEEL_SRC_AMOUNT_SCALE = 0.25
 # NOTE (confirm_073_074 part a, 2026-12-06): the quarter is right for Cutoff-type
 # targets but ~20x too weak for Pitch targets (raw 90: bf +149 cent vs irr +7) -
 # per-destination wheel scaling is the open follow-up (fix queue).
-# A/B 2026-12-06 (ab_e001_e003, E001 full sound, wheel 0/64/127 vs the Blofeld
-# dump in the edit buffer): for Cutoff targets from the Blofeld MOD MATRIX the
-# quarter is still ~3x too strong - bf centroid -22% at full wheel vs irr -64%
-# at the quartered amount; 1/16 of the raw deviation (-28%) matches (the user's
-# "quarter of the current effect" estimate). Hard-wired Filter N Mod rows keep
-# the 1/4 (E003 raw 111 measured as a match: bf 427->1537 Hz vs irr 320->1343).
-# So the extra 1/4 applies ONLY to matrix-origin wheel rows, cutoff-type dsts.
-WHEEL_SRC_CUTOFF_SCALE = 0.0625
-WHEEL_CUTOFF_DSTS = ("Filter1 Cutoff", "Filter2 Cutoff", "DF Amount")
+# 0.7.6 tried an extra 1/16 for matrix-origin cutoff rows (centroid metric);
+# the ear rejected it (inaudible: -0.2 dB vs the Blofeld's -2.4 dB at full
+# wheel - perception follows the harmonic-energy loss, not the spectral
+# centroid). 0.7.7 restores the uniform 1/4 per the user's original decision
+# ("Modulation auf 1/4 des Effekts"): 0.3886 for raw 18 = -2.0 dB ~= bf.
 
 # LFO x {Mod Wheel, Pressure} products (matrix Ctrl row, Ctrl=Wheel/AT): the
 # Blofeld gates the row to SILENCE at wheel 0 (product!), so the Iridium row
@@ -838,7 +834,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         ov[key] = (float(value), display)
 
     def mrow(slot: int, s_disp: str, ctrl_disp: str | None, d_disp: str, amt,
-             ca: float | None = None, matrix_row: bool = False) -> None:
+             ca: float | None = None) -> None:
         """One Iridium matrix row; ctrl_disp -> MatrixControlN (row 'Ctrl', e.g. Wheel
         for Blofeld LFOx*MW products, 2026-11-21).
 
@@ -846,14 +842,6 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         2026-12-06): MatrixAmount stays neutral 0.5 (no constant term - the
         Blofeld product is silent when the controller rests) and ca carries
         the row amount in the ControlAmount.
-
-        matrix_row=True marks rows from the Blofeld MOD MATRIX (Modulation
-        1-16); hard-wired rows (Filter N Mod, Osc N PWM/FM, Amp Mod, Osc
-        Pitch) leave it False. Wheel rows to cutoff-type dsts scale 1/16 on
-        matrix rows but 1/4 on hard-wired rows (A/B 2026-12-06: E001 matrix
-        raw 18 needs 1/16, E003 hard-wired raw 111 matches at 1/4 - the
-        Blofeld matrix destination has a much smaller cutoff range than the
-        hard-wired Filter N Mod).
 
         A/B 2026-12-02 (E001/200, E002/201, E086/285): the scalings the converter
         hardcoded at "full" were audibly too strong, and MatrixControlAmount is
@@ -881,15 +869,12 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         if re.fullmatch(r"WF[123] Warp", d_disp):
             amt = 0.5 + WF_WARP_AMOUNT_SCALE * (amt - 0.5)
         elif s_disp == "Wheel" and ca is None:
-            sc = (WHEEL_SRC_CUTOFF_SCALE
-                  if matrix_row and d_disp in WHEEL_CUTOFF_DSTS
-                  else WHEEL_SRC_AMOUNT_SCALE)
-            amt = 0.5 + sc * (amt - 0.5)
+            amt = 0.5 + WHEEL_SRC_AMOUNT_SCALE * (amt - 0.5)
         setp(f"MatrixAmount{slot}", 0.5 if ca is not None else amt)
         setp(f"MatrixOnOff{slot}", 1.0, "Active")
 
     def mrow_resolved(row: int, s_disp: str, ctrl_disp: str | None, product,
-                      d_disp: str, raw_amt, matrix_row: bool = False,
+                      d_disp: str, raw_amt,
                       plain_amt: float | None = None) -> None:
         """Emit a matrix row for one _resolve_mod_source result: exact
         modifier product ('product': amount in the ControlAmount), LFO x
@@ -904,8 +889,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         else:
             if plain_amt is None:
                 plain_amt = amt_bipolar(raw_amt)
-            mrow(row, s_disp, ctrl_disp, d_disp, plain_amt,
-                 matrix_row=matrix_row)
+            mrow(row, s_disp, ctrl_disp, d_disp, plain_amt)
 
     # --- oscillators ---
     shape_raw_idx = [8, 24, 40]     # SDATA indices OscN Shape
@@ -1384,8 +1368,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             d_disp = {"Filter2 Cutoff": "DF Amount", "Filter2 Reso": "DF Color",
                       "Filter2 Pan": "DF Pan"}.get(d_disp, d_disp)
         if s_disp and d_disp:
-            mrow_resolved(slot, s_disp, ctrl_disp, product, d_disp, amt,
-                          matrix_row=True)
+            mrow_resolved(slot, s_disp, ctrl_disp, product, d_disp, amt)
             if approx:
                 unmapped.append(f"Approx: Modulation {m} ({src} -> {dst}): {approx.split(': ', 1)[-1]}")
         else:

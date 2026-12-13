@@ -214,11 +214,10 @@ def test_e050_comb_first_f1_comb_moves_to_former_before_filter():
     mw_df = [r for r in rows.values()
              if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
              and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
-    # matrix-origin wheel row to a cutoff-type dst -> 1/16 (A/B 2026-12-06,
-    # E001: the Blofeld matrix cutoff range is much smaller than the hard-wired
-    # Filter N Mod); DF rows are NOT warp rows
+    # Wheel row -> deviation quartered (A/B 2026-12-02, uniform again in
+    # 0.7.7); DF rows are NOT warp rows
     assert mw_df and mw_df[0]["Amount"][0] == pytest.approx(
-        0.5 + qpat_map.WHEEL_SRC_CUTOFF_SCALE * (qpat_map.amt_bipolar(101) - 0.5))
+        0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(101) - 0.5))
     # hard-wired remap: F1 Mod (LFO 1, amt 78) -> DF Amount; F2 Mod (LFO 2, amt 42)
     # -> Filter1 Cutoff (full amount: DF rows are NOT warp-scaled)
     lfo1_df = [r for r in rows.values()
@@ -1137,12 +1136,14 @@ def test_e001_lfo2_wf_warp_amount_is_quarter_deviation():
 
 def test_wheel_scaling_e001_e002_e003_ab_2026_12_06():
     # A/B 2026-12-06 (ab_e001_e003: full sounds, Blofeld dump in the edit
-    # buffer vs init-patch + full 0.7.6 override state on the Iridium, wheel
-    # 0/64/127, robust sustain estimators):
-    # E001 Prophet Brass: Wheel -> F1/F2 Cutoff (matrix rows, raw 18): the
-    # 1/4 of 0.7.3 still closed the Iridium centroid -64% where the Blofeld
-    # moved -22% -> 1/16 of the raw deviation matches (-28%, the user's
-    # "quarter of the current effect" estimate).
+    # buffer vs init-patch + full override state on the Iridium, wheel
+    # 0/64/127, robust sustain estimators) + ear verdict:
+    # E001 Prophet Brass: Wheel -> F1/F2 Cutoff (matrix rows, raw 18) keeps
+    # the UNIFORM 1/4 of the raw deviation (user decision, original request
+    # "Modulation auf 1/4 des Effekts"; 0.7.6's extra 1/16 for cutoff rows
+    # was inaudible - perception follows the harmonic-energy loss: irr -0.2
+    # dB at 1/16 vs bf -2.4 dB; 1/4 gives -2.0 dB ~= bf; the 3/16 audition
+    # confirmed the range but the user's 1/4 stands).
     parsed = bd.parse_sndd((REPO / "dumps/banks/E/E001.bin").read_bytes())
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
     rows = _rows(ov)
@@ -1153,8 +1154,8 @@ def test_wheel_scaling_e001_e002_e003_ab_2026_12_06():
     assert len(cut) == 2
     for r in cut:
         assert r["Amount"][0] == pytest.approx(
-            0.5 + qpat_map.WHEEL_SRC_CUTOFF_SCALE * (qpat_map.amt_bipolar(18) - 0.5))
-        assert (r["Amount"][0] - 0.5) * 200 == pytest.approx(-5.6, abs=0.2)
+            0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(18) - 0.5))
+        assert (r["Amount"][0] - 0.5) * 200 == pytest.approx(-22.3, abs=0.2)
     # E002 JP Wannabe: LFO1*MW -> Pitch (Mod 1 raw 82 + hard-wired Osc Pitch
     # raw 64). Wheel-product form: A neutral (the Blofeld product row is
     # SILENT at wheel 0 - the old A-dev 0.0512 gave a constant +0.29 semi
@@ -1176,9 +1177,9 @@ def test_wheel_scaling_e001_e002_e003_ab_2026_12_06():
     assert cas[1] == pytest.approx(0.5)
     for r in ctrl:
         assert r["Amount"][0] == pytest.approx(0.5)
-    # E003 3P DeepBlue: hard-wired Filter 1 Mod = Mod Wheel raw 111 KEEPS the
-    # 1/4 (measured match: bf centroid 427->1537 Hz vs irr 320->1343) - the
-    # extra 1/4 must NOT leak into hard-wired rows.
+    # E003 3P DeepBlue: hard-wired Filter 1 Mod = Mod Wheel raw 111 also at
+    # the uniform 1/4 (measured match: bf centroid 427->1537 Hz vs irr
+    # 320->1343; matrix and hard-wired wheel rows share the 1/4 again).
     parsed = bd.parse_sndd((REPO / "dumps/banks/E/E003.bin").read_bytes())
     assert parsed["params"]["Filter 1 Mod Source"] == "Mod Wheel"
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)

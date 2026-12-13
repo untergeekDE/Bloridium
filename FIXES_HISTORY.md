@@ -7,6 +7,30 @@ Test baseline on Linux without private data: 200 passed / 46 failed / 17 errors.
 All remaining failures come from the missing `dumps/` and `recordings/` data. The full
 suite is run on the measurement machine (item 11).
 
+## Release 0.7.7 (2026-12-06) — Wheel-Zeilen zurück auf einheitlich 1/4 (Ohr-Urteil)
+
+**Befund nach dem don_solaris_v5-Import:** Die 1/16-Skalierung der Wheel→Cutoff-
+Matrix-Zeilen (0.7.6) war fürs Ohr **fast unhörbar**. Ursache: die 1/16 war über
+die RELATIVE Zentroid-Änderung kalibriert (irr −28 % ≈ bf −22 %), aber die
+Wahrnehmung folgt dem Oberton-Energieverlust: bf verliert bei vollem Rad
+−2.4 dB RMS, der Iridium bei 1/16 nur −0.2 dB — von dunklerer Basis aus
+(irr-Zentroid-Basis 465 vs bf 568 Hz). Die Nutzer-Entscheidung steht: **1/4**
+(wie die ursprüngliche 0.7.3-Viertelung und die Nutzer-Schätzung „Modulation
+auf 1/4 des Effekts"): E001 raw 18 → 0.3886 = −22.3 % display, RMS −2.0 dB ≈ bf.
+Das „zu schnell"-Urteil von 0.7.4 galt dem Stale-Full-Build (dev −0.44, −13 dB);
+1/4 war bislang nie vom Ohr getestet. Nachmessung der Kandidaten: 1/8 −0.6 dB,
+3/16 −1.8 dB (live angehört), 1/4 −2.0 dB ≈ bf −2.4 dB.
+
+- Umsetzung: `WHEEL_SRC_CUTOFF_SCALE`/`WHEEL_CUTOFF_DSTS` und das `matrix_row`-
+  Flag entfernt — alle Wheel-Zeilen (Matrix und Hardwired, alle Ziele außer
+  Warp) wieder einheitlich `WHEEL_SRC_AMOUNT_SCALE = 0.25`. Die 0.7.6-E002/E003-
+  Produktform (Wheel-0-Gatter, `modwheel_product_ca`, neutrale Zeilen CA 0.5)
+  bleibt unverändert (gemessen + slot-validiert).
+- Tests: E001-Block und E050-DF-Assert zurück auf 1/4; Suite 525 passed.
+- Lehre für die Kalibrier-Methodik: bei Filter-Zielen ist der RMS-/Oberton-
+  Verlust das percetive Maß, nicht die relative Zentroid-Änderung — dunklere
+  Iridium-Basis lässt relative Zentroid-Matches zu schwach erscheinen.
+
 ## Release 0.7.6 (2026-12-06) — Wheel-Skalierung nach A/B am vollen Sound
 
 **A/B-Session `scripts/ab_e001_e003.py` (+ `_report.py`, 39 Takes, log

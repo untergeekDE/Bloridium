@@ -37,7 +37,7 @@ RAW_DIR = REPO / "recordings/ab_e001_e003/raw"
 LOG = REPO / "recordings/ab_e001_e003/log.jsonl"
 NOTE_HZ = 261.63
 SOUNDS = {
-    "E001": ["current", "quarter", "stale"],
+    "E001": ["current", "quarter", "stale", "eighth", "three16"],
     "E002": ["current", "struct", "user_quarter", "ca440", "ca455", "ca464"],
     "E003": ["current", "no_spurious"],
 }
