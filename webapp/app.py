@@ -9,8 +9,10 @@ Podman:  gunicorn -b 0.0.0.0:8000 app:app  (see webapp/Containerfile)
 
 Env: DATA_DIR (default ./data), DATA_TTL_HOURS (default 1),
      FEEDBACK_TTL_HOURS (default 168), PORT (default 8000),
-     FEEDBACK_MAIL_TO (default "" = no mail), SMTP_HOST (default 10.0.2.2,
-     the host via rootless-podman slirp4netns), SMTP_PORT (25), MAIL_FROM,
+     FEEDBACK_MAIL_TO (default "" = no mail), SMTP_HOST (default
+     host.containers.internal = the host via rootless-podman slirp4netns;
+     slirp redirects it to host loopback, so postfix sees 127.0.0.1 and
+     relays), SMTP_PORT (25), MAIL_FROM,
      SMTP_STARTTLS (0), SMTP_USER / SMTP_PASS (optional auth),
      CLEANUP_INTERVAL_S (default 30), BLORIDIUM_CLEANUP_THREAD (default 1),
      MAX_SOUNDS (default 1024), MAX_SYSEX_MESSAGES (default 4096),
@@ -289,7 +291,7 @@ def create_app() -> Flask:
     )
     # Mail notification on new feedback (best effort, see send_feedback_mail).
     app.mail_to = os.environ.get("FEEDBACK_MAIL_TO", "").strip()
-    app.smtp_host = os.environ.get("SMTP_HOST", "10.0.2.2")  # host via slirp4netns
+    app.smtp_host = os.environ.get("SMTP_HOST", "host.containers.internal")  # host via slirp4netns
     app.smtp_port = int(os.environ.get("SMTP_PORT", "25"))
     app.mail_from = os.environ.get("MAIL_FROM", "bloridium-web@localhost")
     app.smtp_starttls = os.environ.get("SMTP_STARTTLS", "0") == "1"

@@ -147,10 +147,10 @@ The public instance serves `/privacy`. The short version:
 - Uploads are not used for training.
 - New feedback triggers an e-mail to the operator (if `FEEDBACK_MAIL_TO` is
   set): message, contact, file names and the server reference – never an IP.
-  Mail is sent best-effort via SMTP (`SMTP_HOST`, default `10.0.2.2` = host
-  loopback through rootless-podman slirp4netns, so the host postfix sees the
-  client as 127.0.0.1 and relays); a mail failure is logged, never fails the
-  request.
+  Mail is sent best-effort via SMTP (`SMTP_HOST`, default
+  `host.containers.internal` = host through rootless-podman slirp4netns; slirp
+  redirects it to host loopback, so the host postfix sees the client as
+  127.0.0.1 and relays); a mail failure is logged, never fails the request.
 - There are no cookies, analytics, or third-party assets.
 - Uploads are capped at 1024 sounds/4096 SysEx messages and rate-limited per
   IP (default 10 uploads / 10 minutes, per worker; Apache/network limits can
@@ -188,7 +188,7 @@ python3 -m pytest tests/test_webapp.py -q
 | `DATA_TTL_HOURS` | `1` | Maximum retention if a download never happens |
 | `FEEDBACK_TTL_HOURS` | `168` | Retention of feedback submissions (7 days) |
 | `FEEDBACK_MAIL_TO` | *(empty)* | Operator address for feedback notification mail; empty = off |
-| `SMTP_HOST` / `SMTP_PORT` | `10.0.2.2` / `25` | Relay (host postfix via slirp `10.0.2.2`) |
+| `SMTP_HOST` / `SMTP_PORT` | `host.containers.internal` / `25` | Relay (host postfix via slirp host alias) |
 | `MAIL_FROM` | `bloridium-web@localhost` | Envelope/header sender |
 | `SMTP_STARTTLS` | `0` | `1` to STARTTLS before auth |
 | `SMTP_USER` / `SMTP_PASS` | *(empty)* | Optional SMTP auth |

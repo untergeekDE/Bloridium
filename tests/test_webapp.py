@@ -606,7 +606,7 @@ def test_feedback_mail_sent_on_new_comment(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
     monkeypatch.setenv("FEEDBACK_MAIL_TO", "jan@untergeek.de")
-    monkeypatch.setenv("SMTP_HOST", "10.0.2.2")
+    monkeypatch.setenv("SMTP_HOST", "host.containers.internal")
     monkeypatch.setenv("SMTP_PORT", "25")
     monkeypatch.setenv("MAIL_FROM", "bloridium-web@frankruft.de")
     _FakeSMTP.sent = []
@@ -619,7 +619,7 @@ def test_feedback_mail_sent_on_new_comment(tmp_path, monkeypatch):
                                        "contact": "jan@example.org"},
                     content_type="multipart/form-data")
     assert r.status_code == 200
-    assert _FakeSMTP.hosts == [("10.0.2.2", 25)]
+    assert _FakeSMTP.hosts == [("host.containers.internal", 25)]
     assert len(_FakeSMTP.sent) == 1
     m = _FakeSMTP.sent[0]
     assert m["To"] == "jan@untergeek.de"
