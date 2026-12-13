@@ -583,6 +583,88 @@ def test_feedback_post_with_ref_merges_into_autosave(tmp_path, monkeypatch):
     assert client.get("/feedback?ref=" + "e" * 32).status_code == 404
 
 
+class _FakeSMTP:
+    sent: list = []
+    hosts: list = []
+
+    def __init__(self, host, port, timeout=None):
+        _FakeSMTP.hosts.append((host, port))
+        self.host, self.port = host, port
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def send_message(self, msg):
+        _FakeSMTP.sent.append(msg)
+
+
+def test_feedback_mail_sent_on_new_comment(tmp_path, monkeypatch):
+    import smtplib
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    monkeypatch.setenv("FEEDBACK_MAIL_TO", "jan@untergeek.de")
+    monkeypatch.setenv("SMTP_HOST", "10.0.2.2")
+    monkeypatch.setenv("SMTP_PORT", "25")
+    monkeypatch.setenv("MAIL_FROM", "bloridium-web@frankruft.de")
+    _FakeSMTP.sent = []
+    _FakeSMTP.hosts = []
+    monkeypatch.setattr(smtplib, "SMTP", _FakeSMTP)
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    r = client.post("/feedback", data={"message": "A043 klingt komisch",
+                                       "contact": "jan@example.org"},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200
+    assert _FakeSMTP.hosts == [("10.0.2.2", 25)]
+    assert len(_FakeSMTP.sent) == 1
+    m = _FakeSMTP.sent[0]
+    assert m["To"] == "jan@untergeek.de"
+    assert m["From"] == "bloridium-web@frankruft.de"
+    assert "feedback" in m["Subject"]
+    body = m.get_content()
+    assert "A043 klingt komisch" in body and "jan@example.org" in body
+    assert "reference:" in body and "on server:" in body
+    assert "127.0.0.1" not in body  # no IP in the mail
+
+
+def test_feedback_mail_disabled_by_default(tmp_path, monkeypatch):
+    import smtplib
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+
+    def boom(*a, **k):
+        raise AssertionError("SMTP must not be used without FEEDBACK_MAIL_TO")
+    monkeypatch.setattr(smtplib, "SMTP", boom)
+    app = create_app()
+    app.data_dir = tmp_path
+    r = app.test_client().post("/feedback", data={"message": "hi"},
+                                content_type="multipart/form-data")
+    assert r.status_code == 200
+
+
+def test_feedback_mail_failure_does_not_break_request(tmp_path, monkeypatch):
+    import smtplib
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    monkeypatch.setenv("FEEDBACK_MAIL_TO", "jan@untergeek.de")
+
+    class FailingSMTP:
+        def __init__(self, *a, **k):
+            raise OSError("relay denied")
+    monkeypatch.setattr(smtplib, "SMTP", FailingSMTP)
+    app = create_app()
+    app.data_dir = tmp_path
+    client = app.test_client()
+    r = client.post("/feedback", data={"message": "hi"}, content_type="multipart/form-data")
+    assert r.status_code == 200  # feedback stored despite mail failure
+    fb = tmp_path / "feedback"
+    assert fb.exists() and any(fb.iterdir())
+
+
 def test_result_and_download_no_store(core, sample_sdata, tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)

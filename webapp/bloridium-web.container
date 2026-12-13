@@ -19,6 +19,11 @@ Volume=%h/bloridium-models:/app/models:ro   # RF prognosis model (copy models/ t
 Environment=DATA_DIR=/data
 Environment=DATA_TTL_HOURS=1
 Environment=BLORIDIUM_MODEL=/app/models/prognose_rf.pkl
+# Mail an den Operator bei neuem Feedback (leer = aus). 10.0.2.2 = Host via
+# slirp4netns; der Host-postfix sieht den Client als 127.0.0.1 und relayed.
+Environment=FEEDBACK_MAIL_TO=jan@untergeek.de
+Environment=SMTP_HOST=10.0.2.2
+Environment=MAIL_FROM=bloridium-web@frankruft.de
 # Podman ignoriert HEALTHCHECK aus dem OCI-Image -> Healthcheck hier als HealthCmd
 HealthCmd=curl -fsS http://127.0.0.1:8000/health || exit 1
 HealthInterval=30s

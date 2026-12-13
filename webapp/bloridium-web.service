@@ -24,6 +24,9 @@ ExecStart=/usr/bin/podman run \
   -v %h/bloridium-web-data:/data \
   -e DATA_DIR=/data \
   -e DATA_TTL_HOURS=1 \
+  -e FEEDBACK_MAIL_TO=jan@untergeek.de \
+  -e SMTP_HOST=10.0.2.2 \
+  -e MAIL_FROM=bloridium-web@frankruft.de \
   --health-cmd "curl -fsS http://127.0.0.1:8000/health || exit 1" \
   --health-interval 30s \
   localhost/bloridium-web:latest

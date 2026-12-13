@@ -9,6 +9,9 @@ Podman:  gunicorn -b 0.0.0.0:8000 app:app  (see webapp/Containerfile)
 
 Env: DATA_DIR (default ./data), DATA_TTL_HOURS (default 1),
      FEEDBACK_TTL_HOURS (default 168), PORT (default 8000),
+     FEEDBACK_MAIL_TO (default "" = no mail), SMTP_HOST (default 10.0.2.2,
+     the host via rootless-podman slirp4netns), SMTP_PORT (25), MAIL_FROM,
+     SMTP_STARTTLS (0), SMTP_USER / SMTP_PASS (optional auth),
      CLEANUP_INTERVAL_S (default 30), BLORIDIUM_CLEANUP_THREAD (default 1),
      MAX_SOUNDS (default 1024), MAX_SYSEX_MESSAGES (default 4096),
      UPLOAD_RATE_MAX (default 10), UPLOAD_RATE_WINDOW_S (default 600),
@@ -21,10 +24,12 @@ import json
 import os
 import re
 import shutil
+import smtplib
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from html import escape
 from pathlib import Path
 
@@ -136,6 +141,9 @@ button on the results page can attach it. That directory &ndash; including the
 original file &ndash; is deleted after the one-time download or at the latest
 after one hour. Only if you press that button is a copy kept longer, as
 feedback for up to seven days (see below).</li>
+<li><b>Mail notification.</b> When feedback is submitted, the operator is
+notified by e-mail containing the message, contact (if given), file names and
+the server reference. The mail never contains an IP address.</li>
 <li><b>Generated files.</b> The ZIP (including <code>report.json</code> with
 sound names, parameters and scores) is stored under a random link only so
 that you can download it. It is deleted as soon as the ZIP has been sent to
@@ -279,6 +287,46 @@ def create_app() -> Flask:
         limit=int(os.environ.get("UPLOAD_RATE_MAX", "10")),
         window_s=float(os.environ.get("UPLOAD_RATE_WINDOW_S", "600")),
     )
+    # Mail notification on new feedback (best effort, see send_feedback_mail).
+    app.mail_to = os.environ.get("FEEDBACK_MAIL_TO", "").strip()
+    app.smtp_host = os.environ.get("SMTP_HOST", "10.0.2.2")  # host via slirp4netns
+    app.smtp_port = int(os.environ.get("SMTP_PORT", "25"))
+    app.mail_from = os.environ.get("MAIL_FROM", "bloridium-web@localhost")
+    app.smtp_starttls = os.environ.get("SMTP_STARTTLS", "0") == "1"
+    app.smtp_user = os.environ.get("SMTP_USER", "")
+    app.smtp_pass = os.environ.get("SMTP_PASS", "")
+
+    def send_feedback_mail(fdir: Path, payload: dict) -> None:
+        """Notify the operator about a new feedback entry.
+
+        Best effort: a mail failure is logged but must never fail the
+        request. The mail carries message/contact/file names and the server
+        path of the entry – never an IP address (we do not store one).
+        """
+        if not app.mail_to:
+            return
+        files = payload.get("files") or ([payload["attachment"]] if payload.get("attachment") else [])
+        msg = EmailMessage()
+        msg["Subject"] = f"[bloridium] new feedback {fdir.name[:8]}"
+        msg["From"] = app.mail_from
+        msg["To"] = app.mail_to
+        msg.set_content(
+            "New feedback on the Bloridium converter.\n\n"
+            f"reference: {fdir.name}\n"
+            f"received:  {payload.get('received')}\n"
+            f"contact:   {payload.get('contact') or '-'}\n"
+            f"files:     {', '.join(files) if files else '-'}\n"
+            f"on server: {fdir}\n\n"
+            f"message:\n{payload.get('message') or '(none yet)'}\n")
+        try:
+            with smtplib.SMTP(app.smtp_host, app.smtp_port, timeout=10) as smtp:
+                if app.smtp_starttls:
+                    smtp.starttls()
+                if app.smtp_user:
+                    smtp.login(app.smtp_user, app.smtp_pass)
+                smtp.send_message(msg)
+        except Exception:
+            app.logger.exception("feedback mail could not be sent")
 
     def page(body: str) -> str:
         return PAGE.format(conv=convert.CONVERSION_VERSION, body=body)
@@ -403,6 +451,7 @@ def create_app() -> Flask:
         (fdir / "feedback.json").write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         # Deliberately no IP address in the stored payload (see /privacy).
+        send_feedback_mail(fdir, payload)
         return page(f"""
 <h1>Thank you</h1>
 <p>Your feedback was received. Reference: <code>{fdir.name[:8]}</code></p>
