@@ -54,6 +54,28 @@ rauschbedingt unbrauchbar — bf-Streuung ±30 % bei identischem Patch).
   A006/A043/E050-Tests auf die neue Form umgezogen; Suite 525 passed
   (test_webapp skipped: flask fehlt in der Mess-Venv).
 
+**End-to-End-Bestätigung nach Import (don_solaris_v5 → Slots 200–202,
+`scripts/ab_slots_e001_e003.py`, 9 Takes aus den Slots vs Blofeld-Dumps):**
+
+- Readback: alle Diskriminatoren matchen (MatrixAmount1 0.472 / CA 0.449 /
+  neutrale 0.5 usw.). Einzige Ausnahme `MainVolume`: device 0.711 vs Paket
+  0.649/0.543 — **der OS4-Loader verwirft die MainVolume-Param-ID** (0.711
+  stand in allen früheren Slots unverändert; Firmware-Befund, konverter-
+  seitig korrekt). Erste verify_slots-Runde direkt nach dem Import las
+  device=None über alle Keys — die QUIR-Shell braucht nach dem Import erst
+  einen Drain/Neustart der Verbindung.
+- E001: bf-Zentroid 552→401 Hz bei vollem Rad vs irr 476→392 — bei vollem
+  Rad 2 % auseinander (vorher irr −64 % statt bf −22 %). RMS-Verläufe
+  parallel.
+- E002: Wheel-0-Gatter sauber (irr 0.095 semi = bf 0.095 = Rauschboden;
+  vorher irr 0.29 konstant), volles Rad 0.339 vs bf 0.314 (+8 %). Bei
+  halbem Rad irr 0.149 vs bf 0.252 — die IRR-Ctrl-Kurve ist linearer als
+  die sättigende bf-Produktkurve (Formunterschied, kein Skalierungsfehler).
+- E003: Phantom-Vibrato bei vollem Rad bestätigt tot (irr 0.098 vs bf
+  0.099 semi); relative Filteröffnung identisch (+252 % beide Geräte);
+  irr Basis klanglich dunkler (Zentroid 294 vs 440 bei Wheel 0) —
+  Basis-Charakteristik (Osc/Filter-Base-Mapping), nicht Wheel-Skalierung.
+
 ## Release 0.7.5 (2026-12-06) — Modifier-Produkte als exakte Matrix-Ctrl-Zeilen
 
 **Empirische Bestätigung 0.7.3/0.4 (Session `confirm_073_074.py`, Init-Methode,
