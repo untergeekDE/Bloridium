@@ -7,6 +7,53 @@ Test baseline on Linux without private data: 200 passed / 46 failed / 17 errors.
 All remaining failures come from the missing `dumps/` and `recordings/` data. The full
 suite is run on the measurement machine (item 11).
 
+## Release 0.7.6 (2026-12-06) — Wheel-Skalierung nach A/B am vollen Sound
+
+**A/B-Session `scripts/ab_e001_e003.py` (+ `_report.py`, 39 Takes, log
+`recordings/ab_e001_e003/`):** E001–E003 frisch konvertiert, Blofeld-Dump im
+Edit-Buffer vs Iridium init-patch + voller Override-State per QUIR, Modwheel
+0/50/100 %, robuste Sustain-Estimatoren (Median-Fenster-Zentroid +
+bandbegrenzte Trajektorien-FFT; die 50-ms-Snapshots der V0-Messungen waren
+rauschbedingt unbrauchbar — bf-Streuung ±30 % bei identischem Patch).
+
+- **Methodik-Befund:** Der Blofeld-Patch-Load **resettet die Controller** —
+  das Wheel muss NACH dem SNDD-Load gesendet werden (V0-Läufe maßen die
+  Blofeld-Seite flach/tot, inkl. E003 Filter-1-Mod raw 111). Außerdem braucht
+  die QUIR-Shell nach ~120 set-params Settle-Zeit, bevor der erste find-pid
+  Chunk verlässlich antwortet (`apply_full`: Settle + gezielte Re-Sends).
+- **E001 „Prophet Brass" (Filter schließt zu schnell):** bf-Zentroid bei
+  vollem Rad −22 %, Iridium bei 0.7.5-Viertelung (0.3886) −64 %, bei 1/16
+  (0.4722) −28 % → **Wheel→Cutoff aus der Blofeld-MOD-MATRIX: 1/16 der
+  Raw-Abweichung** (`WHEEL_SRC_CUTOFF_SCALE`, nur Matrix-Zeilen, dst
+  Filter1/2 Cutoff + DF Amount). Die 0.7.3-Viertelung blieb für die
+  Hardwired-Zeilen: **E003 raw 111 ist bei 1/4 ein Match** (bf 427→1537 Hz
+  vs irr 320→1343) — der Blofeld matrix-cutoff-Zielbereich ist viel kleiner
+  als der Hardwired-Bereich, deshalb Skalierung nach Zeilen-Quelle.
+- **E002 „JP Wannabe" (Vibrato zu deutlich):** Drei Probleme der 0.7.3-Form
+  `A=amt_bipolar(raw), CA=0.375`: (a) der Amount-Restterm erzeugt bei Wheel 0
+  ein konstantes Vibrato (+0.29 semi; bf: 0), (b) CA 0.375 ist ~3× zu tief,
+  (c) die neutrale OscPitch-Zeile (raw 64) mit CA 0.375 macht Phantom-Vibrato.
+  **Neu: LFO×{MW, Pressure}-Zeilen = Produkt-Form** `A=0.5` (bf-Gatter bei
+  Wheel 0) + `CA=modwheel_product_ca(raw)` (Skal 1.0; CA-Sweep {0.440, 0.455,
+  0.464}: bf-Tiefe 0.25/0.32 semi bei w64/127 wird bei CA≈0.445–0.455
+  getroffen; raw 82 → 0.4488). Neutrale Raws → CA exakt 0.5 = Zeile aus.
+- **E003-Phantom bestätigt:** neutrale OscPitch-Zeile mit CA 0.375 → 1.25
+  semi Vibrato bei vollem Rad (bf: 0.13 = Rauschen); mit CA 0.5 → 0.15 =
+  Blofeld-Niveau. Von der Produkt-Form mit abgedeckt.
+- Umsetzung: `_resolve_mod_source` markiert LFO×MW/-Press (direkt und über
+  Modifier op „\*") als `"mw"`; `mrow_resolved` dispatcht product/mw/normal
+  an allen 7 Emit-Stellen; `mrow(matrix_row=)` unterscheidet Matrix- vs
+  Hardwired-Ursprung für die Cutoff-Skala. `MATRIX_CTRL_AMOUNT` bleibt als
+  Fallback, wird aber von keinem Zeilentyp mehr erreicht.
+- Offen (Ohr-Verifikation nach Import): E002-CA — der Tracker unterschätzt
+  am vollen Sound oberhalb ~0.3 semi; Alternativ-Kandidat war 0.464
+  (part-b-Modell, am vollen Sound zu tief gemessen). E002-LFO1-Rate −11 %
+  (4.70 vs 5.29 Hz, Q1). Wheel→Pitch weiterhin 1/4 (Q2 offen).
+- Tests: `test_wheel_scaling_e001_e002_e003_ab_2026_12_06` (1/16 + Produkt-
+  Form + Hardwired-Regression + neutrale Zeile), Resolver-Unit auf `"mw"`,
+  A006/A043/E050-Tests auf die neue Form umgezogen; Suite 525 passed
+  (test_webapp skipped: flask fehlt in der Mess-Venv).
+
 ## Release 0.7.5 (2026-12-06) — Modifier-Produkte als exakte Matrix-Ctrl-Zeilen
 
 **Empirische Bestätigung 0.7.3/0.4 (Session `confirm_073_074.py`, Init-Methode,

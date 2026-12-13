@@ -214,9 +214,11 @@ def test_e050_comb_first_f1_comb_moves_to_former_before_filter():
     mw_df = [r for r in rows.values()
              if r.get("Src", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
              and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["DF Amount"]]
-    # Wheel row -> deviation quartered (A/B 2026-12-02); DF rows are NOT warp rows
+    # matrix-origin wheel row to a cutoff-type dst -> 1/16 (A/B 2026-12-06,
+    # E001: the Blofeld matrix cutoff range is much smaller than the hard-wired
+    # Filter N Mod); DF rows are NOT warp rows
     assert mw_df and mw_df[0]["Amount"][0] == pytest.approx(
-        0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(101) - 0.5))
+        0.5 + qpat_map.WHEEL_SRC_CUTOFF_SCALE * (qpat_map.amt_bipolar(101) - 0.5))
     # hard-wired remap: F1 Mod (LFO 1, amt 78) -> DF Amount; F2 Mod (LFO 2, amt 42)
     # -> Filter1 Cutoff (full amount: DF rows are NOT warp-scaled)
     lfo1_df = [r for r in rows.values()
@@ -316,10 +318,12 @@ def test_mod_matrix_slots_mapped(overrides):
     # 3: MW->FE Sustain 17, 4: MW->FE Decay 102, 5: Vel->F1 Cutoff 115, 6: Vel->F1 Reso 95
     # amounts bipolar centered around 0.5: irr = amt_bipolar(blo) (M1 anchors 2026-12-01)
     exp = {
-        # slot 1: LFO2*Press -> Pitch is now Src=LFO 2 + Ctrl=AfterTouch (2026-11-21)
-        1: (8.0, 1.0, qpat_map.amt_bipolar(84)),
+        # slot 1: LFO2*Press -> Pitch is the wheel-product form (2026-12-06):
+        # Src=LFO 2 + Ctrl=AfterTouch, A neutral, depth in the ControlAmount
+        1: (8.0, 1.0, 0.5),
         2: (17.0, 3.0, qpat_map.amt_bipolar(43)),    # Pressure(AfterTouch 17) -> Osc2 Pitch
-        # slots 3/4 are Wheel rows -> deviation quartered (A/B 2026-12-02, E001)
+        # slots 3/4 are Wheel rows -> deviation quartered (A/B 2026-12-02, E001);
+        # FE Sustain/Decay are NOT cutoff dsts -> keep the 1/4
         3: (14.0, 124.0, 0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(17) - 0.5)),
         4: (14.0, 123.0, 0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(102) - 0.5)),
         5: (33.0, 109.0, qpat_map.amt_bipolar(115)), # Velocity -> Filter1 Cutoff
@@ -332,9 +336,10 @@ def test_mod_matrix_slots_mapped(overrides):
         assert overrides[f"MatrixOnOff{slot}"][0] == 1.0
     # slot 1 keeps the LFO as row source, After Touch as row Ctrl (MatrixControl)
     assert overrides["MatrixControl1"][0] == 17.0      # Ctrl After Touch
-    # A/B 2026-12-02: ctrl amount is bipolar on the device (0.5 = 0% display);
-    # 0.375 reads -25% (0.7.1's 0.25 read -50%)
-    assert overrides["MatrixControlAmount1"][0] == pytest.approx(0.375)
+    # wheel-product form (2026-12-06): depth in the ControlAmount, neutral raw
+    # would be 0.5 exactly
+    assert overrides["MatrixControlAmount1"][0] == pytest.approx(
+        qpat_map.modwheel_product_ca(84))
 
 
 def test_filter_direct_mod_source_mapped_to_hardwired_slot_21(overrides):
@@ -1003,10 +1008,16 @@ def test_modifier_product_lfo2_times_mw_maps_to_src_lfo2_ctrl_wheel():
     ctrl_rows = [r for r in rows.values()
                  if r.get("Control", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]]
     assert len(ctrl_rows) == 4  # Mod 10, 11, 12 + Osc Pitch Source (LFO1*MW)
+    pp = parsed["params"]
+    mw_raws = [pp["Modulation 10 Amount"], pp["Modulation 11 Amount"],
+               pp["Modulation 12 Amount"], pp["Osc Pitch Amount"]]
     for r in ctrl_rows:
         assert r["Src"][0] in (7.0, 8.0)          # LFO 1 or LFO 2 as row source
-        # A/B 2026-12-02: ctrl scaling 100% -> 25% (systematic finding)
-        assert r["ControlAmount"][0] == pytest.approx(qpat_map.MATRIX_CTRL_AMOUNT)
+        # wheel-product form (A/B 2026-12-06, E002): A neutral 0.5 (the Blofeld
+        # row is silent at wheel 0), depth in the ControlAmount per raw
+        assert r["Amount"][0] == pytest.approx(0.5)
+        assert r["ControlAmount"][0] in [
+            pytest.approx(qpat_map.modwheel_product_ca(raw)) for raw in mw_raws]
     assert not any("Modulation 10" in u or "Modulation 11" in u for u in un)
 
 
@@ -1024,9 +1035,10 @@ def test_direct_lfox_mw_source_keeps_lfo_with_ctrl_wheel():
 def test_resolve_mod_source_unit():
     p = {"Modifier 2 Operation": "*", "Modifier 2 Source A": "LFO 3",
          "Modifier 2 Source B": "Mod Wheel"}
-    assert qpat_map._resolve_mod_source(p, "Modifier 2") == ("LFO 3", "Wheel", None, None)
-    assert qpat_map._resolve_mod_source(p, "LFO2*MW") == ("LFO 2", "Wheel", None, None)
-    assert qpat_map._resolve_mod_source(p, "LFO1*Press") == ("LFO 1", "After Touch", None, None)
+    # LFO x {MW, Pressure} products carry the "mw" marker (wheel-product form)
+    assert qpat_map._resolve_mod_source(p, "Modifier 2") == ("LFO 3", "Wheel", "mw", None)
+    assert qpat_map._resolve_mod_source(p, "LFO2*MW") == ("LFO 2", "Wheel", "mw", None)
+    assert qpat_map._resolve_mod_source(p, "LFO1*Press") == ("LFO 1", "After Touch", "mw", None)
     assert qpat_map._resolve_mod_source(p, "Velocity") == ("Velocity", None, None, None)
     assert qpat_map._resolve_mod_source(p, "off") == (None, None, None, None)
     # E048 (2026-12-06): Modifier product LFO1 x LFO2 -> exact product row
@@ -1123,14 +1135,14 @@ def test_e001_lfo2_wf_warp_amount_is_quarter_deviation():
         assert r["Amount"][0] == pytest.approx(expected)
 
 
-def test_e001_wheel_rows_quartered_and_e002_ctrl_minus25():
-    # A/B finding 2026-12-02 (device, slots 200/201): the M1 amount curve
-    # (Constant->Pitch calibration) over-blows Wheel rows ~4x - E001 Mod1/2
-    # (Wheel -> F1/F2 Cutoff, raw 18) showed -89% and the ear verdict was -22%
-    # = quarter deviation. Ctrl rows: MatrixControlAmount is bipolar-centered
-    # (factory Wheel-ctrl cluster 0.54..0.73, v15 default 0.5); 0.7.1's 0.25
-    # read -50% on the device -> user target -25% = 0.375.
-    # E001: Wheel->Cutoff rows raw 18 -> -22.7%
+def test_wheel_scaling_e001_e002_e003_ab_2026_12_06():
+    # A/B 2026-12-06 (ab_e001_e003: full sounds, Blofeld dump in the edit
+    # buffer vs init-patch + full 0.7.6 override state on the Iridium, wheel
+    # 0/64/127, robust sustain estimators):
+    # E001 Prophet Brass: Wheel -> F1/F2 Cutoff (matrix rows, raw 18): the
+    # 1/4 of 0.7.3 still closed the Iridium centroid -64% where the Blofeld
+    # moved -22% -> 1/16 of the raw deviation matches (-28%, the user's
+    # "quarter of the current effect" estimate).
     parsed = bd.parse_sndd((REPO / "dumps/banks/E/E001.bin").read_bytes())
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
     rows = _rows(ov)
@@ -1141,12 +1153,15 @@ def test_e001_wheel_rows_quartered_and_e002_ctrl_minus25():
     assert len(cut) == 2
     for r in cut:
         assert r["Amount"][0] == pytest.approx(
-            0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(18) - 0.5))
-        assert (r["Amount"][0] - 0.5) * 200 == pytest.approx(-22.3, abs=0.2)
-    # E002: LFO1*MW -> Pitch (raw 82) = Src LFO 1 + Ctrl Wheel -25%,
-    # row amount itself NOT quartered (the LFO is the source, not the wheel).
-    # TWO rows carry that structure: Mod 1 (raw 82) and the hard-wired
-    # Osc Pitch Source = LFO1*MW (raw 64, neutral).
+            0.5 + qpat_map.WHEEL_SRC_CUTOFF_SCALE * (qpat_map.amt_bipolar(18) - 0.5))
+        assert (r["Amount"][0] - 0.5) * 200 == pytest.approx(-5.6, abs=0.2)
+    # E002 JP Wannabe: LFO1*MW -> Pitch (Mod 1 raw 82 + hard-wired Osc Pitch
+    # raw 64). Wheel-product form: A neutral (the Blofeld product row is
+    # SILENT at wheel 0 - the old A-dev 0.0512 gave a constant +0.29 semi
+    # vibrato at wheel 0), depth per raw in the ControlAmount (CA 0.4488 for
+    # raw 82 matched the Blofeld 0.25/0.32 semi at w64/127). Neutral raw 64
+    # -> CA exactly 0.5: kills the phantom wheel vibrato (E003 measured
+    # 1.25 semi at w127 with the old CA 0.375 -> 0.15 = Blofeld level).
     parsed = bd.parse_sndd((REPO / "dumps/banks/E/E002.bin").read_bytes())
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
     rows = _rows(ov)
@@ -1154,12 +1169,16 @@ def test_e001_wheel_rows_quartered_and_e002_ctrl_minus25():
             if r.get("Control", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
             and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Pitch"]]
     assert len(ctrl) == 2
+    cas = sorted(r["ControlAmount"][0] for r in ctrl)
+    assert cas[0] == pytest.approx(qpat_map.modwheel_product_ca(82))
+    assert cas[0] == pytest.approx(0.4488, abs=1e-3)
+    assert cas[1] == pytest.approx(qpat_map.modwheel_product_ca(64))   # neutral
+    assert cas[1] == pytest.approx(0.5)
     for r in ctrl:
-        assert r["ControlAmount"][0] == pytest.approx(0.375)     # -25% display
-    amounts = sorted(r["Amount"][0] for r in ctrl)
-    assert amounts[0] == pytest.approx(qpat_map.amt_bipolar(64))   # hard-wired row
-    assert amounts[1] == pytest.approx(qpat_map.amt_bipolar(82))   # Mod 1
-    # E003: hard-wired Filter 1 Mod = Mod Wheel raw 111 -> +22.7% (was +90.9%)
+        assert r["Amount"][0] == pytest.approx(0.5)
+    # E003 3P DeepBlue: hard-wired Filter 1 Mod = Mod Wheel raw 111 KEEPS the
+    # 1/4 (measured match: bf centroid 427->1537 Hz vs irr 320->1343) - the
+    # extra 1/4 must NOT leak into hard-wired rows.
     parsed = bd.parse_sndd((REPO / "dumps/banks/E/E003.bin").read_bytes())
     assert parsed["params"]["Filter 1 Mod Source"] == "Mod Wheel"
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
@@ -1170,6 +1189,11 @@ def test_e001_wheel_rows_quartered_and_e002_ctrl_minus25():
     assert hw and hw[0]["Amount"][0] == pytest.approx(
         0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(111) - 0.5))
     assert (hw[0]["Amount"][0] - 0.5) * 200 == pytest.approx(22.7, abs=0.2)
+    # ...and E003's neutral Osc Pitch row (LFO1*MW raw 64) is fully off
+    neutr = [r for r in rows.values()
+             if r.get("Control", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
+             and r.get("Amount", (0.0,))[0] == pytest.approx(0.5)]
+    assert neutr and all(r["ControlAmount"][0] == pytest.approx(0.5) for r in neutr)
 
 
 def test_wheel_to_warp_row_is_not_double_quartered():
