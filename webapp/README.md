@@ -192,6 +192,15 @@ python3 -m pytest tests/test_webapp.py -q
 | `MAIL_FROM` | `bloridium-web@localhost` | Envelope/header sender |
 | `SMTP_STARTTLS` | `0` | `1` to STARTTLS before auth |
 | `SMTP_USER` / `SMTP_PASS` | *(empty)* | Optional SMTP auth |
+| `MAIL_DROP_DIR` | *(empty)* | If set, mails are written as `.eml` there (atomic) for a host-side submitter instead of SMTP |
+
+Mail delivery on the server: postfix `mynetworks` is loopback-only, so SMTP
+relay from the container is rejected (554). Instead the container drops the
+mail into `/data/mail-out` (= `~/bloridium-web-data/mail-out` on the host) and
+a user-level systemd path/timer unit (`bloridium-mail.path` / `.timer` ->
+`bloridium-mail.service`, script `~/.local/bin/bloridium-mail-submit.sh`)
+submits it with `/usr/sbin/sendmail -i -t` (local submission is always
+authorized). Submitted mails land in `mail-sent/`, failures in `mail-failed/`.
 | `CLEANUP_INTERVAL_S` | `30` | Cleanup sweep interval (background thread + request throttle) |
 | `BLORIDIUM_CLEANUP_THREAD` | `1` | Set to `0` to disable the background cleanup thread (tests) |
 | `MAX_SOUNDS` | `1024` | Maximum SNDD sounds converted per upload |

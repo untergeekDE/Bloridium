@@ -25,6 +25,9 @@ Environment=BLORIDIUM_MODEL=/app/models/prognose_rf.pkl
 Environment=FEEDBACK_MAIL_TO=jan@untergeek.de
 Environment=SMTP_HOST=host.containers.internal
 Environment=MAIL_FROM=bloridium-web@frankruft.de
+# Mail-Drop statt SMTP-Relay (postfix mynetworks ist nur Loopback): der Host
+# submitted per sendmail -t, siehe README-Abschnitt "Mail delivery".
+Environment=MAIL_DROP_DIR=/data/mail-out
 # Podman ignoriert HEALTHCHECK aus dem OCI-Image -> Healthcheck hier als HealthCmd
 HealthCmd=curl -fsS http://127.0.0.1:8000/health || exit 1
 HealthInterval=30s

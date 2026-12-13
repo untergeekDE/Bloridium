@@ -646,6 +646,32 @@ def test_feedback_mail_disabled_by_default(tmp_path, monkeypatch):
     assert r.status_code == 200
 
 
+def test_feedback_mail_drop_dir_writes_eml(tmp_path, monkeypatch):
+    import smtplib
+    from email import message_from_bytes
+    drop = tmp_path / "mail-out"
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BLORIDIUM_MODEL", NO_MODEL)
+    monkeypatch.setenv("FEEDBACK_MAIL_TO", "jan@untergeek.de")
+    monkeypatch.setenv("MAIL_DROP_DIR", str(drop))
+
+    def boom(*a, **k):
+        raise AssertionError("SMTP must not be used when MAIL_DROP_DIR is set")
+    monkeypatch.setattr(smtplib, "SMTP", boom)
+    app = create_app()
+    client = app.test_client()
+    r = client.post("/feedback", data={"message": "drop test"},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200
+    files = list(drop.glob("*.eml"))
+    assert len(files) == 1
+    m = message_from_bytes(files[0].read_bytes())
+    assert m["To"] == "jan@untergeek.de"
+    assert "feedback" in m["Subject"]
+    assert "drop test" in m.get_payload()
+    assert "127.0.0.1" not in m.get_payload()
+
+
 def test_feedback_mail_failure_does_not_break_request(tmp_path, monkeypatch):
     import smtplib
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

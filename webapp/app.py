@@ -14,6 +14,8 @@ Env: DATA_DIR (default ./data), DATA_TTL_HOURS (default 1),
      slirp redirects it to host loopback, so postfix sees 127.0.0.1 and
      relays), SMTP_PORT (25), MAIL_FROM,
      SMTP_STARTTLS (0), SMTP_USER / SMTP_PASS (optional auth),
+     MAIL_DROP_DIR (default "" = off; if set, mails are written there as .eml
+     for a host-side submitter instead of SMTP),
      CLEANUP_INTERVAL_S (default 30), BLORIDIUM_CLEANUP_THREAD (default 1),
      MAX_SOUNDS (default 1024), MAX_SYSEX_MESSAGES (default 4096),
      UPLOAD_RATE_MAX (default 10), UPLOAD_RATE_WINDOW_S (default 600),
@@ -297,6 +299,8 @@ def create_app() -> Flask:
     app.smtp_starttls = os.environ.get("SMTP_STARTTLS", "0") == "1"
     app.smtp_user = os.environ.get("SMTP_USER", "")
     app.smtp_pass = os.environ.get("SMTP_PASS", "")
+    drop = os.environ.get("MAIL_DROP_DIR", "").strip()
+    app.mail_drop_dir = Path(drop) if drop else None
 
     def send_feedback_mail(fdir: Path, payload: dict) -> None:
         """Notify the operator about a new feedback entry.
@@ -321,6 +325,18 @@ def create_app() -> Flask:
             f"on server: {fdir}\n\n"
             f"message:\n{payload.get('message') or '(none yet)'}\n")
         try:
+            if app.mail_drop_dir is not None:
+                # Drop the mail for a host-side submitter (systemd path unit
+                # running `sendmail -t`): local submission is always authorized,
+                # unlike SMTP relay from the container (on the server postfix
+                # mynetworks is loopback-only, so relay from the container's
+                # slirp address is rejected with 554).
+                app.mail_drop_dir.mkdir(parents=True, exist_ok=True)
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                tmp = app.mail_drop_dir / f".{stamp}-{fdir.name[:8]}.{uuid.uuid4().hex}.tmp"
+                tmp.write_bytes(msg.as_bytes())
+                os.replace(tmp, app.mail_drop_dir / f"{stamp}-{fdir.name[:8]}.eml")
+                return
             with smtplib.SMTP(app.smtp_host, app.smtp_port, timeout=10) as smtp:
                 if app.smtp_starttls:
                     smtp.starttls()
