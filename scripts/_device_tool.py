@@ -28,16 +28,22 @@ class Iridium:
         self.out.send(mido.Message("sysex", data=[VENDOR, MODEL, DEV, *CMD_PREFIX, cmd, *payload]))
 
     def _read(self, timeout: float = 0.12) -> bytes:
+        """Collect all Waldorf QUIR SysEx responses within timeout.
+
+        Accepts any message starting with the Waldorf header + QUIR prefix,
+        regardless of the command byte — responses arrive in varying formats
+        and are sometimes buffered until the next ping.
+        """
         buf = bytearray()
         end = time.time() + timeout
+        header = bytes([VENDOR, MODEL, DEV]) + CMD_PREFIX
         while time.time() < end:
             for m in self.inp.iter_pending():
                 if m.type != "sysex":
                     continue
                 d = bytes(m.data)
-                if (len(d) >= 9 and d[:7] == bytes([VENDOR, MODEL, DEV]) + CMD_PREFIX
-                        and d[7] == 0x56):
-                    buf += d[8:]
+                if len(d) >= len(header) and d[:len(header)] == header:
+                    buf += d[len(header):]
             time.sleep(0.005)
         return bytes(buf)
 
@@ -57,11 +63,25 @@ class Iridium:
         self._send(0x57, b"." + text.encode("ascii") + b"\r")
         time.sleep(wait)
 
-    def cmd(self, text: str, wait: float = 0.30, timeout: float = 0.5) -> str:
+    def cmd(self, text: str, wait: float = 0.30, timeout: float = 2.0) -> str:
+        """Send a shell command and collect its response.
+
+        The Iridium buffers shell output and may only flush it on a subsequent
+        ping (0x55). We therefore ping multiple times and accumulate everything
+        until the timeout expires.
+        """
         self.line(text)
         time.sleep(max(0.0, wait - 0.10))
-        self._send(0x55)
-        return self._read(timeout).decode("ascii", "replace").strip()
+        buf = b""
+        # Ping up to 3 times to flush buffered output
+        for i in range(3):
+            self._send(0x55)
+            buf += self._read(timeout / 3)
+            if buf and (b"\r\n" in buf or b"\n" in buf):
+                # Got a response with line terminator, one more ping to be safe
+                if i >= 1:
+                    break
+        return buf.decode("ascii", "replace").strip()
 
     # ---- parameters -----------------------------------------------------
     def pid(self, name: str) -> int:
@@ -69,9 +89,9 @@ class Iridium:
             last = ""
             for _attempt in range(4):
                 self.drain(quiet=0.15, max_s=2.0)
-                last = self.cmd(f"find-pid {name}", wait=0.6, timeout=1.5)
-                m = re.search(r"has pid\s+(\d+)", last)
-                if m:
+                last = self.cmd(f"find-pid {name}", wait=0.6, timeout=2.5)
+                m = re.search(r"has pid\s+(-?\d+)", last)
+                if m and int(m.group(1)) >= 0:
                     self._pids[name] = int(m.group(1))
                     break
                 time.sleep(0.3)
@@ -80,8 +100,12 @@ class Iridium:
         return self._pids[name]
 
     def get(self, name: str) -> float:
-        r = self.cmd(f"get-param {self.pid(name)}", wait=0.25)
-        return float(r.split("=")[-1])
+        pid = self.pid(name)
+        r = self.cmd(f"get-param {pid}", wait=0.25, timeout=2.0)
+        m = re.search(rf"Param {pid} = ([\-0-9.]+)", r)
+        if not m:
+            raise RuntimeError(f"cannot parse get-param {pid} response: {r!r}")
+        return float(m.group(1))
 
     def set_many(self, names_values, per_cmd: float = 0.04,
                  drain_every: int = 25) -> None:
