@@ -7,16 +7,23 @@ beyond a threshold. This minimizes QUIR shell traffic compared to blindly
 setting all ~400 params.
 
 Usage:
+  # Single sound: tune edit buffer
   python3 scripts/tune_sound.py transfer/A043_SH_Power.qpat
   python3 scripts/tune_sound.py transfer/A043_SH_Power.qpat --dry-run
   python3 scripts/tune_sound.py transfer/A043_SH_Power.qpat --init-first
-  python3 scripts/tune_sound.py transfer/A043_SH_Power.qpat --threshold 0.01
-  python3 scripts/tune_sound.py transfer/A043_SH_Power.qpat --keys Osc1Vol,Filter1CutOff
-  python3 scripts/tune_sound.py transfer/A043_SH_Power.qpat --verify
+
+  # Single sound: load slot, tune deviations, save back
+  python3 scripts/tune_sound.py transfer/A043_SH_Power.qpat --load-slot 200 --slot 200
+
+  # Batch: process all qpats in a directory, one per slot
+  python3 scripts/tune_sound.py --batch-dir transfer/don_solaris_v8 --slot-start 200
+  python3 scripts/tune_sound.py --batch-dir transfer/don_solaris_v8 --slot-start 200 --dry-run
 
 The qpat param names are resolved to pids via `find-pid`, current values read
 via `get-param <pid>`, and only deviating params are written via
-`set-param <name> <value>`.
+`set-param <name> <value>`. With `--slot N`, the result is stored via
+`save-patch N`. With `--load-slot N`, the slot content is loaded first so
+deviations are computed against the stored sound (not the edit buffer).
 """
 from __future__ import annotations
 
@@ -97,11 +104,112 @@ def bulk_set(irr: Iridium, names_values: list[tuple[str, float]],
     irr.drain(quiet=0.10)
 
 
+def load_slot(irr: Iridium, slot: int) -> None:
+    """Load stored patch from slot into edit buffer."""
+    irr.cmd(f"load-patch {slot}", wait=0.6)
+    time.sleep(0.4)
+
+
+def save_slot(irr: Iridium, slot: int) -> None:
+    """Save edit buffer to slot."""
+    irr.cmd(f"save-patch {slot}", wait=0.6)
+    time.sleep(0.4)
+
+
+def tune_one(irr: Iridium, qpat_path: Path, args, *,
+             load_slot_n: int | None = None,
+             save_slot_n: int | None = None) -> dict:
+    """Tune one qpat against the current device state. Returns stats dict."""
+    qp = qpat.load(qpat_path)
+    params = qp["params"]
+    name = qp.get("name", qpat_path.stem)
+
+    # Filter to requested keys
+    if args.keys:
+        wanted = {k.strip() for k in args.keys.split(",") if k.strip()}
+        params = {k: v for k, v in params.items() if k in wanted}
+
+    # Build target dict: name -> float value
+    targets: dict[str, float] = {}
+    for k, v in params.items():
+        if isinstance(v, dict):
+            targets[k] = float(v.get("value", 0.0))
+        else:
+            targets[k] = float(v)
+
+    if load_slot_n is not None:
+        load_slot(irr, load_slot_n)
+    elif args.init_first:
+        irr.cmd("init-patch", wait=0.8)
+        time.sleep(1.2)
+
+    # Resolve pids and read current values
+    names = list(targets.keys())
+    pids = bulk_pids(irr, names)
+    unresolved = [n for n in names if n not in pids]
+
+    resolvable = [n for n in names if n in pids]
+    current = bulk_get(irr, resolvable)
+
+    # Compare and filter to deviating params
+    deviations: list[tuple[str, float, float]] = []
+    for n in resolvable:
+        if n not in current:
+            continue
+        delta = abs(current[n] - targets[n])
+        if delta > args.threshold:
+            deviations.append((n, current[n], targets[n]))
+
+    no_readback = [n for n in resolvable if n not in current]
+
+    result = {
+        "qpat": qpat_path.name,
+        "name": name,
+        "total": len(resolvable),
+        "unresolved": len(unresolved),
+        "no_readback": len(no_readback),
+        "deviations": len(deviations),
+        "dev_list": deviations,
+    }
+
+    if args.dry_run or not deviations:
+        return result
+
+    # Apply only the deviating params
+    bulk_set(irr, [(n, tgt) for n, _cur, tgt in deviations])
+
+    # Save to slot if requested
+    if save_slot_n is not None:
+        save_slot(irr, save_slot_n)
+        result["saved_slot"] = save_slot_n
+
+    # Optional verify
+    if args.verify:
+        after = bulk_get(irr, [n for n, _c, _t in deviations])
+        bad = []
+        for n, _cur, tgt in deviations:
+            got = after.get(n)
+            if got is None or abs(got - tgt) > args.threshold:
+                bad.append((n, got, tgt))
+        result["verify_bad"] = bad
+
+    return result
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("qpat", type=Path, help="converted .qpat file")
+    ap.add_argument("qpat", type=Path, nargs="?", default=None,
+                    help="converted .qpat file (single mode)")
+    ap.add_argument("--batch-dir", type=Path, default=None,
+                    help="directory of .qpat files (batch mode)")
+    ap.add_argument("--slot-start", type=int, default=200,
+                    help="first slot number for batch mode (default: 200)")
+    ap.add_argument("--load-slot", type=int, default=None,
+                    help="load this slot before tuning (single mode)")
+    ap.add_argument("--slot", type=int, default=None,
+                    help="save to this slot after tuning (single mode)")
     ap.add_argument("--dry-run", action="store_true",
                     help="show what would change without setting anything")
     ap.add_argument("--init-first", action="store_true",
@@ -115,95 +223,94 @@ def main(argv=None) -> int:
     ap.add_argument("--port", default=None, help="MIDI port name override")
     args = ap.parse_args(argv)
 
-    # Load qpat
-    qp = qpat.load(args.qpat)
-    params = qp["params"]
-    name = qp.get("name", args.qpat.stem)
-    print(f"qpat: {args.qpat.name} ({name!r}, v{qp.get('version', '?')}, "
-          f"{len(params)} params)")
-
-    # Filter to requested keys
-    if args.keys:
-        wanted = {k.strip() for k in args.keys.split(",") if k.strip()}
-        params = {k: v for k, v in params.items() if k in wanted}
-        print(f"filtered to {len(params)} keys: {sorted(wanted)}")
-
-    # Build target dict: name -> float value
-    targets: dict[str, float] = {}
-    for k, v in params.items():
-        if isinstance(v, dict):
-            targets[k] = float(v.get("value", 0.0))
-        else:
-            targets[k] = float(v)
+    # Validate mode
+    if args.batch_dir and args.qpat:
+        ap.error("use either qpat (single) or --batch-dir (batch), not both")
+    if not args.batch_dir and not args.qpat:
+        ap.error("either qpat or --batch-dir is required")
 
     kwargs = {"port": args.port} if args.port else {}
 
+    if args.batch_dir:
+        # Batch mode: process all .qpat files in directory
+        qpat_files = sorted(args.batch_dir.glob("*.qpat"))
+        if not qpat_files:
+            print(f"no .qpat files in {args.batch_dir}")
+            return 1
+        print(f"batch: {len(qpat_files)} qpats from {args.batch_dir}")
+        print(f"slots: {args.slot_start}..{args.slot_start + len(qpat_files) - 1}")
+
+        with Iridium(**kwargs) as irr:
+            results = []
+            for i, qp_path in enumerate(qpat_files):
+                slot = args.slot_start + i
+                print(f"\n[{i + 1}/{len(qpat_files)}] slot {slot}: {qp_path.name}",
+                      flush=True)
+                r = tune_one(irr, qp_path, args,
+                             load_slot_n=slot, save_slot_n=slot)
+                results.append(r)
+                print(f"  {r['deviations']}/{r['total']} deviate"
+                      f"  (unresolved={r['unresolved']}, no_readback={r['no_readback']})")
+                if r["deviations"] > 0 and not args.dry_run:
+                    top = sorted(r["dev_list"], key=lambda x: -abs(x[2] - x[1]))[:5]
+                    for n, cur, tgt in top:
+                        print(f"    {n:32s} {cur:.4f} -> {tgt:.4f}")
+                    if r["deviations"] > 5:
+                        print(f"    ... +{r['deviations'] - 5} more")
+                if r.get("saved_slot"):
+                    print(f"  saved to slot {r['saved_slot']}")
+                if r.get("verify_bad"):
+                    print(f"  VERIFY FAILED: {len(r['verify_bad'])} mismatches")
+
+            # Summary
+            total_dev = sum(r["deviations"] for r in results)
+            total_params = sum(r["total"] for r in results)
+            print(f"\n=== batch summary ===")
+            print(f"  {len(results)} sounds processed")
+            print(f"  {total_dev}/{total_params} params changed "
+                  f"({100 * total_dev / max(total_params, 1):.1f}%)")
+            if args.dry_run:
+                print(f"  [dry-run] no changes applied")
+
+        return 0
+
+    # Single mode
+    qp = qpat.load(args.qpat)
+    name = qp.get("name", args.qpat.stem)
+    print(f"qpat: {args.qpat.name} ({name!r}, v{qp.get('version', '?')}, "
+          f"{len(qp['params'])} params)")
+
     with Iridium(**kwargs) as irr:
-        if args.init_first:
-            print("init-patch ...")
-            irr.cmd("init-patch", wait=0.8)
-            time.sleep(1.2)
+        r = tune_one(irr, args.qpat, args,
+                     load_slot_n=args.load_slot, save_slot_n=args.slot)
 
-        # Resolve pids and read current values
-        names = list(targets.keys())
-        print(f"resolving {len(names)} param pids ...", flush=True)
-        pids = bulk_pids(irr, names)
-        unresolved = [n for n in names if n not in pids]
-        if unresolved:
-            print(f"  {len(unresolved)} unresolved: {unresolved[:10]}"
-                  f"{'...' if len(unresolved) > 10 else ''}")
-
-        resolvable = [n for n in names if n in pids]
-        print(f"reading {len(resolvable)} current values ...", flush=True)
-        current = bulk_get(irr, resolvable)
-
-        # Compare and filter to deviating params
-        deviations: list[tuple[str, float, float]] = []
-        for n in resolvable:
-            if n not in current:
-                continue
-            delta = abs(current[n] - targets[n])
-            if delta > args.threshold:
-                deviations.append((n, current[n], targets[n]))
-
-        no_readback = [n for n in resolvable if n not in current]
-        if no_readback:
-            print(f"  {len(no_readback)} params had no readback (skipped)")
-
-        print(f"\n{len(deviations)} of {len(resolvable)} params deviate "
+        print(f"\n{r['deviations']} of {r['total']} params deviate "
               f"(threshold {args.threshold}):")
-        for n, cur, tgt in sorted(deviations, key=lambda x: -abs(x[2] - x[1])):
+        for n, cur, tgt in sorted(r["dev_list"], key=lambda x: -abs(x[2] - x[1])):
             print(f"  {n:32s} current={cur:.4f}  target={tgt:.4f}  "
                   f"delta={tgt - cur:+.4f}")
+
+        if r["unresolved"]:
+            print(f"  ({r['unresolved']} unresolved pids skipped)")
+        if r["no_readback"]:
+            print(f"  ({r['no_readback']} params had no readback)")
 
         if args.dry_run:
             print("\n[dry-run] no changes applied")
             return 0
 
-        if not deviations:
+        if not r["deviations"]:
             print("\nno changes needed - device already matches qpat")
             return 0
 
-        # Apply only the deviating params
-        print(f"\napplying {len(deviations)} set-param commands ...", flush=True)
-        bulk_set(irr, [(n, tgt) for n, _cur, tgt in deviations])
-        print("done.")
-
-        # Optional verify
+        print(f"\napplied {r['deviations']} set-param commands.")
+        if r.get("saved_slot"):
+            print(f"saved to slot {r['saved_slot']}.")
+        if r.get("verify_bad"):
+            print(f"VERIFY FAILED: {len(r['verify_bad'])} mismatches")
+            return 1
         if args.verify:
-            print("verifying ...", flush=True)
-            after = bulk_get(irr, [n for n, _c, _t in deviations])
-            bad = []
-            for n, _cur, tgt in deviations:
-                got = after.get(n)
-                if got is None or abs(got - tgt) > args.threshold:
-                    bad.append((n, got, tgt))
-            if bad:
-                print(f"  {len(bad)} mismatches after set:")
-                for n, got, tgt in bad:
-                    print(f"    {n}: got {got}, want {tgt}")
-                return 1
-            print("  all verified OK")
+            print("verified OK")
 
     return 0
 
