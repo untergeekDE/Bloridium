@@ -367,14 +367,11 @@ def test_amp_velocity_maps_to_velocity_volume_slot(overrides):
     assert overrides["MatrixDst7"][0] == 152.0   # Volume (runtime)
     assert overrides["MatrixAmount7"][0] == pytest.approx(0.5 + 0.5 * 64 / 127)
     assert overrides["MatrixOnOff7"][0] == 1.0
-    # A043 also has Amplifier Mod Source=LFO 3 (slot 8 -> Volume) and
-    # Osc Pitch Source=LFO1*MW (slot 9 -> LFO 1 + Ctrl Wheel -> Pitch)
-    assert overrides["MatrixSrc8"][0] == 9.0     # LFO 3
-    assert overrides["MatrixDst8"][0] == 152.0   # Volume
-    # LFO1*MW (2026-11-21): Src stays LFO 1, Wheel moves to the row Ctrl
-    assert overrides["MatrixSrc9"][0] == 7.0     # LFO 1
-    assert overrides["MatrixControl9"][0] == 14.0   # Ctrl Wheel
-    assert overrides["MatrixDst9"][0] == 1.0     # Pitch
+    # A043 Amplifier Mod Source=LFO 3 amt 64 and Osc Pitch Source=LFO1*MW amt 64
+    # are NEUTRAL -> no matrix rows (user decision 2026-12-08, E010 @ 209:
+    # neutral-amount phantom rows were audible on the Iridium).
+    assert "MatrixSrc8" not in overrides
+    assert "MatrixSrc9" not in overrides
 
 
 def test_glide_rate_calibrated_not_linear():
@@ -634,7 +631,10 @@ def test_serial_f2_mod_targets_digiformer_a001():
 
 def test_parallel_keeps_filter2_mod_a010():
     # A010 parallel: F2 stays filter 2 -> F2 mods keep dst 104.0
+    # (Filter 2 Mod Amount is 64=neutral in the dump; bump it so the row exists —
+    # neutral amounts produce no row since 2026-12-08.)
     parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A010"]))
+    parsed["params"]["Filter 2 Mod Amount"] = 100
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
     f2c = [k for k in ov if k.startswith("MatrixDst") and ov[k][1] == "Filter2 Cutoff"]
     assert f2c and all(ov[k][0] == 113.0 for k in f2c)
@@ -698,9 +698,12 @@ def test_ae_attack_mod_dst_runtime():
 
 
 def test_amp_mod_source_slot_a008():
-    # A008 Amplifier Mod Source=AmpEnv amt 64 -> slot src 'Amp Env' (1.0) -> Volume (115)
+    # A008 Amplifier Mod Source=AmpEnv -> slot src 'Amp Env' (1.0) -> Volume (152)
+    # (dump has amt 64=neutral; bump it so the row exists — neutral amounts
+    # produce no row since 2026-12-08)
     parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A008"]))
     assert parsed["params"]["Amplifier Mod Source"] == "AmpEnv"
+    parsed["params"]["Amplifier Mod Amount"] = 100
     ov, unmapped = qpat_map.blofeld_to_qpat_params(parsed)
     amp = [k for k in ov if k.startswith("MatrixDst") and ov[k][1] == "Volume"
            and ov[k.replace("Dst", "Src")][0] == 1.0]
@@ -904,9 +907,9 @@ def test_noise_uses_muted_osc_and_noise_mod_dst():
     parsed = _parsed_with({"Mixer Noise Level": 30, "Mixer Noise Colour": 100,
                            "Mixer Osc 3 Level": 0,
                            "Modulation 1 Source": "LFO 1", "Modulation 1 Destination": "NoiseLevel",
-                           "Modulation 1 Amount": 64,
+                           "Modulation 1 Amount": 100,
                            "Modulation 2 Source": "AmpEnv", "Modulation 2 Destination": "Noise Bal.",
-                           "Modulation 2 Amount": 64})
+                           "Modulation 2 Amount": 100})
     ov, un = qpat_map.blofeld_to_qpat_params(parsed)
     assert ov["Osc3WaveformShape"][0] == 5.0
     # noise level: sqrt lift (A/B 2026-12-02, E086), not plain norm()
@@ -1016,15 +1019,16 @@ def _rows(ov):
 def test_modifier_product_lfo2_times_mw_maps_to_src_lfo2_ctrl_wheel():
     # A006: Modifier 1 = LFO 2 * Mod Wheel; Mod 10-12 use it -> matrix rows with
     # Src=LFO 2 (8.0) AND Control=Wheel (14.0) — the "LFO2 CTRL: ModWheel" structure
+    # (Osc Pitch Source LFO1*MW amt 64 is neutral -> no row since 2026-12-08)
     parsed = bd.parse_sndd((REPO / A006).read_bytes())
     ov, un = qpat_map.blofeld_to_qpat_params(parsed)
     rows = _rows(ov)
     ctrl_rows = [r for r in rows.values()
                  if r.get("Control", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]]
-    assert len(ctrl_rows) == 4  # Mod 10, 11, 12 + Osc Pitch Source (LFO1*MW)
+    assert len(ctrl_rows) == 3  # Mod 10, 11, 12 (Osc Pitch amt 64 = neutral, no row)
     pp = parsed["params"]
     mw_raws = [pp["Modulation 10 Amount"], pp["Modulation 11 Amount"],
-               pp["Modulation 12 Amount"], pp["Osc Pitch Amount"]]
+               pp["Modulation 12 Amount"]]
     for r in ctrl_rows:
         assert r["Src"][0] in (7.0, 8.0)          # LFO 1 or LFO 2 as row source
         # wheel-product form (A/B 2026-12-06, E002): A neutral 0.5 (the Blofeld
@@ -1036,8 +1040,8 @@ def test_modifier_product_lfo2_times_mw_maps_to_src_lfo2_ctrl_wheel():
 
 
 def test_direct_lfox_mw_source_keeps_lfo_with_ctrl_wheel():
-    # A001 Mod 8: source "LFO1*MW" -> Src=LFO 1 + Ctrl=Wheel (was: Wheel only, LFO lost)
-    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMP))
+    # A001 Mod 8: source "LFO1*MW" amt 81 -> Src=LFO 1 + Ctrl=Wheel (was: Wheel only, LFO lost)
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / "dumps/banks/A/A001.bin"))
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
     rows = _rows(ov)
     hit = [r for r in rows.values()
@@ -1238,25 +1242,22 @@ def test_wheel_scaling_e001_e002_e003_ab_2026_12_06():
         assert r["Amount"][0] == pytest.approx(
             0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(18) - 0.5))
         assert (r["Amount"][0] - 0.5) * 200 == pytest.approx(-22.3, abs=0.2)
-    # E002 JP Wannabe: LFO1*MW -> Pitch (Mod 1 raw 82 + hard-wired Osc Pitch
-    # raw 64). Wheel-product form: A neutral (the Blofeld product row is
-    # SILENT at wheel 0 - the old A-dev 0.0512 gave a constant +0.29 semi
-    # vibrato at wheel 0), depth per raw in the ControlAmount (CA 0.4488 for
-    # raw 82 matched the Blofeld 0.25/0.32 semi at w64/127). Neutral raw 64
-    # -> CA exactly 0.5: kills the phantom wheel vibrato (E003 measured
-    # 1.25 semi at w127 with the old CA 0.375 -> 0.15 = Blofeld level).
+    # E002 JP Wannabe: LFO1*MW -> Pitch (Mod 1 raw 82). Wheel-product form:
+    # A neutral (the Blofeld product row is SILENT at wheel 0), depth per raw
+    # in the ControlAmount (CA 0.4488 for raw 82 matched the Blofeld 0.25/0.32
+    # semi at w64/127). The hard-wired Osc Pitch raw 64 is NEUTRAL -> no row
+    # since 2026-12-08 (previously a CA=0.5 row was emitted to kill the phantom
+    # wheel vibrato; not emitting the row at all achieves the same).
     parsed = bd.parse_sndd((REPO / "dumps/banks/E/E002.bin").read_bytes())
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
     rows = _rows(ov)
     ctrl = [r for r in rows.values()
             if r.get("Control", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
             and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Pitch"]]
-    assert len(ctrl) == 2
+    assert len(ctrl) == 1  # only Mod 1 raw 82; Osc Pitch raw 64 = neutral, no row
     cas = sorted(r["ControlAmount"][0] for r in ctrl)
     assert cas[0] == pytest.approx(qpat_map.modwheel_product_ca(82))
     assert cas[0] == pytest.approx(0.4488, abs=1e-3)
-    assert cas[1] == pytest.approx(qpat_map.modwheel_product_ca(64))   # neutral
-    assert cas[1] == pytest.approx(0.5)
     for r in ctrl:
         assert r["Amount"][0] == pytest.approx(0.5)
     # E003 3P DeepBlue: hard-wired Filter 1 Mod = Mod Wheel raw 111 also at
@@ -1272,11 +1273,13 @@ def test_wheel_scaling_e001_e002_e003_ab_2026_12_06():
     assert hw and hw[0]["Amount"][0] == pytest.approx(
         0.5 + qpat_map.WHEEL_SRC_AMOUNT_SCALE * (qpat_map.amt_bipolar(111) - 0.5))
     assert (hw[0]["Amount"][0] - 0.5) * 200 == pytest.approx(22.7, abs=0.2)
-    # ...and E003's neutral Osc Pitch row (LFO1*MW raw 64) is fully off
+    # ...and E003's neutral Osc Pitch row (LFO1*MW raw 64) is not emitted at all
+    # since 2026-12-08 (neutral amount -> no matrix row; previously a CA=0.5
+    # "fully off" row was emitted for the same effect).
     neutr = [r for r in rows.values()
              if r.get("Control", (0.0,))[0] == qpat_map.MATRIX_SRC["Wheel"]
-             and r.get("Amount", (0.0,))[0] == pytest.approx(0.5)]
-    assert neutr and all(r["ControlAmount"][0] == pytest.approx(0.5) for r in neutr)
+             and r.get("Dst", (0.0,))[0] == qpat_map.MATRIX_DST["Pitch"]]
+    assert not neutr
 
 
 def test_wheel_to_warp_row_is_not_double_quartered():

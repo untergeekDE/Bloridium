@@ -1388,6 +1388,12 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         amt = p[f"Modulation {m} Amount"]
         if not isinstance(src, str) or src == "off":
             continue
+        # Skip neutral amount (64 = bipolar center = no effect). Previously a
+        # row was emitted whenever source != off, creating audible phantom
+        # modulations (user finding 2026-12-08, E010 @ 209: Filter1 Mod LFO1
+        # amt 64 produced an active LFO1->F1 Cutoff row on the Iridium).
+        if not isinstance(amt, (int, float)) or amt == 64:
+            continue
         slot += 1
         s_disp, ctrl_disp, product, approx = _resolve_mod_source(p, src)
         d_disp = BLOFELD_MOD_DST.get(dst)
@@ -1439,7 +1445,9 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     hw = 20
     for n in (1, 2):
         src = p[f"Filter {n} Mod Source"]
-        if isinstance(src, str) and src != "off":
+        amt_raw = p[f"Filter {n} Mod Amount"]
+        if isinstance(src, str) and src != "off" \
+                and isinstance(amt_raw, (int, float)) and amt_raw != 64:
             hw += 1
             s_disp, ctrl_disp, product, approx = _resolve_mod_source(p, src)
             if comb_first:
@@ -1450,7 +1458,6 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                 if n == 2 and seriell and not f2_bypass:
                     d_disp = "DF Amount"   # serial: F2 lives in the DigiFormer (P1-2)
             if s_disp:
-                amt_raw = p[f"Filter {n} Mod Amount"]
                 if s_disp == "Wheel":
                     # wheel source: the mrow wheel branch quarters it
                     mrow_resolved(hw, s_disp, ctrl_disp, product, d_disp,
@@ -1553,26 +1560,31 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         setp(f"MatrixDst{slot}", MATRIX_DST["Volume"], "Volume")
         setp(f"MatrixAmount{slot}", 0.5 + 0.5 * norm(amp_velo))
         setp(f"MatrixOnOff{slot}", 1.0, "Active")
-    # Blofeld "Amplifier Mod Source/Amount" -> matrix slot -> Volume (previously unmapped;
-    # A008 AmpEnv, A019/A043/A010/... LFO3 amt 64)
+    # Blofeld "Amplifier Mod Source/Amount" -> matrix slot -> Volume
+    # Skip neutral amount (64 = no effect) — otherwise phantom LFO->Volume rows
+    # appear (user finding 2026-12-08, E010 @ 209: LFO3 amt 64 made an active row).
     amp_mod_src = p.get("Amplifier Mod Source")
-    if isinstance(amp_mod_src, str) and amp_mod_src != "off":
+    amp_mod_amt = p.get("Amplifier Mod Amount", 64)
+    if isinstance(amp_mod_src, str) and amp_mod_src != "off" \
+            and isinstance(amp_mod_amt, (int, float)) and amp_mod_amt != 64:
         s_disp, ctrl_disp, product, _approx = _resolve_mod_source(p, amp_mod_src)
         if s_disp:
             slot += 1
             mrow_resolved(slot, s_disp, ctrl_disp, product, "Volume",
-                          p.get("Amplifier Mod Amount", 64))
+                          amp_mod_amt)
         else:
             unmapped.append(f"Amplifier Mod Source {amp_mod_src!r}")
     # Blofeld "Osc Pitch Source/Amount" (global pitch mod) -> matrix slot -> Pitch
-    # (A008 LFO1*MW amt 74, several others amt 64; previously unmapped)
+    # Skip neutral amount (64 = no effect) — same phantom-row bug as above.
     osc_pitch_src = p.get("Osc Pitch Source")
-    if isinstance(osc_pitch_src, str) and osc_pitch_src != "off":
+    osc_pitch_amt = p.get("Osc Pitch Amount", 64)
+    if isinstance(osc_pitch_src, str) and osc_pitch_src != "off" \
+            and isinstance(osc_pitch_amt, (int, float)) and osc_pitch_amt != 64:
         s_disp, ctrl_disp, product, _approx = _resolve_mod_source(p, osc_pitch_src)
         if s_disp:
             slot += 1
             mrow_resolved(slot, s_disp, ctrl_disp, product, "Pitch",
-                          p.get("Osc Pitch Amount", 64))
+                          osc_pitch_amt)
         else:
             unmapped.append(f"Osc Pitch Source {osc_pitch_src!r}")
     # The DigiFormer (F2 replacement in serial mode, F1 comb in comb-first mode)
