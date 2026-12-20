@@ -28,6 +28,7 @@ deviations are computed against the stored sound (not the edit buffer).
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import time
@@ -42,30 +43,55 @@ from _device_tool import Iridium  # noqa: E402
 
 # Chunk size for bulk shell round-trips (the QUIR output buffer drops answers
 # when too many lines are queued at once - firmware finding 2026-11).
-CHUNK = 12
+CHUNK = 6
+
+# PID cache: pids are device-constant, so we resolve them once and reuse.
+PID_CACHE_PATH = REPO / "scripts" / ".pid_cache.json"
+
+
+def load_pid_cache() -> dict[str, int]:
+    """Load cached pids from disk."""
+    if PID_CACHE_PATH.exists():
+        try:
+            return json.loads(PID_CACHE_PATH.read_text())
+        except Exception:
+            pass
+    return {}
+
+
+def save_pid_cache(cache: dict[str, int]) -> None:
+    """Persist pid cache to disk."""
+    PID_CACHE_PATH.write_text(json.dumps(cache, indent=1, sort_keys=True))
 
 
 def bulk_pids(irr: Iridium, names: list[str]) -> dict[str, int]:
-    """Resolve many param names to pids (chunked)."""
-    cache: dict[str, int] = {}
+    """Resolve many param names to pids (chunked, with disk cache).
+
+    The Iridium buffers shell output and flushes it on subsequent pings, so we
+    ping repeatedly with generous read windows until all answers arrive.
+    Resolved pids are cached on disk — they are device-constant.
+    """
+    cache = load_pid_cache()
     missing = [n for n in dict.fromkeys(names) if n not in cache]
-    for i in range(0, len(missing), CHUNK):
-        chunk = missing[i:i + CHUNK]
-        irr.drain(quiet=0.15, max_s=1.5)
-        for n in chunk:
-            irr.line(f"find-pid {n}", wait=0.06)
-        buf = ""
-        for _ in range(10):
-            irr._send(0x55)
-            buf += irr._read(0.8).decode("ascii", "replace")
-            done = sum(1 for n in chunk
-                       if re.search(rf"Param {re.escape(n)} has pid", buf))
-            if done >= len(chunk):
-                break
-        for n in chunk:
-            m = re.search(rf"Param {re.escape(n)} has pid (-?\d+)", buf)
-            if m and int(m.group(1)) >= 0:
-                cache[n] = int(m.group(1))
+    if missing:
+        for i in range(0, len(missing), CHUNK):
+            chunk = missing[i:i + CHUNK]
+            irr.drain(quiet=0.15, max_s=1.5)
+            for n in chunk:
+                irr.line(f"find-pid {n}", wait=0.10)
+            buf = ""
+            for _attempt in range(25):
+                irr._send(0x55)
+                buf += irr._read(1.5).decode("ascii", "replace")
+                done = sum(1 for n in chunk
+                           if re.search(rf"Param {re.escape(n)} has pid", buf))
+                if done >= len(chunk):
+                    break
+            for n in chunk:
+                m = re.search(rf"Param {re.escape(n)} has pid (-?\d+)", buf)
+                if m and int(m.group(1)) >= 0:
+                    cache[n] = int(m.group(1))
+        save_pid_cache(cache)
     return {n: cache[n] for n in names if n in cache}
 
 
@@ -78,11 +104,11 @@ def bulk_get(irr: Iridium, names: list[str]) -> dict[str, float]:
         chunk = items[i:i + CHUNK]
         irr.drain(quiet=0.15, max_s=1.5)
         for _n, pid in chunk:
-            irr.line(f"get-param {pid}", wait=0.06)
+            irr.line(f"get-param {pid}", wait=0.10)
         buf = ""
-        for _ in range(10):
+        for _attempt in range(25):
             irr._send(0x55)
-            buf += irr._read(0.8).decode("ascii", "replace")
+            buf += irr._read(1.5).decode("ascii", "replace")
             done = sum(1 for _n, pid in chunk if f"Param {pid} = " in buf)
             if done >= len(chunk):
                 break
