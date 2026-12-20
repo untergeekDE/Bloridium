@@ -34,3 +34,4 @@ recordings/
 
 # keep project-local skills local
 .opencode/skills/
+scripts/.pid_cache.json
