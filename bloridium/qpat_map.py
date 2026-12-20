@@ -1129,7 +1129,6 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     seriell = p.get("Filter Routing") == 1
     m2 = BLOFELD_FILTER_TO_IRIDIUM.get(f2_label if isinstance(f2_label, str) else "")
     f2_bypass = m2 is None
-    f2_label_str = f2_label if isinstance(f2_label, str) else ""
     # Comb-first routing (user A/B finding 2026-12-02, E050 @ slot 249): the Blofeld
     # comb filters have NO real Filter12Type pendant - the comb models live in the
     # DigiFormer. When F1 is Comb+/Comb-, the comb therefore moves into the
@@ -1137,14 +1136,6 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     # carries F2's type instead (F2 stage 'Off'). The old mapping (F1 -> '24dB BP'
     # approximation, DF unused) lost the comb character completely.
     comb_first = isinstance(f1_label, str) and f1_label in ("Comb+", "Comb-")
-    # F2 via DigiFormer in PARALLEL mode (2026-12, user feedback E098): the Iridium
-    # FILTER12_TYPE has no 12dB HP — only 24dB HP. Routing Blofeld "HP 12dB" through
-    # Filter2Type would approximate with a 24dB slope (wrong frequency response and
-    # gain). The DigiFormer has true Nave HP12 / SVF HP12, so F2 moves there and the
-    # Filter2 stage stays Off. FilterFormerRouting stays 'Parallel' so the DigiFormer
-    # (F2) and Filter 1 run in parallel, matching the Blofeld's parallel topology.
-    f2_via_former = (not seriell) and (not comb_first) and (not f2_bypass) \
-        and f2_label_str == "HP 12dB"
     if comb_first:
         # Blofeld F1 (the comb) = first chain stage, realized as DigiFormer
         setp("DigiFormerType", DIGIFORMER_TYPE[f1_label], f1_label)
@@ -1180,34 +1171,21 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             setp("FilterLink", FILTER_LINK["Single"], "Single")
             setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Filter > Former"], "Filter > Former")
         else:
-            # --- parallel mode ---
-            if f2_via_former:
-                # HP 12dB -> DigiFormer (true 12dB slope via Nave HP12).
-                # Filter2 stage stays Off; DigiFormer runs in parallel with F1.
-                former = BLOFELD_FILTER2_TO_FORMER.get(f2_label_str, "Nave HP12")
-                setp("DigiFormerType", DIGIFORMER_TYPE[former], former)
-                setp("DigiFormerAmount", blofeld_cutoff_norm(p["Filter 2 Cutoff"]))
-                setp("DigiFormerColor", norm(p["Filter 2 Resonance"]))
-                setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Parallel"], "Parallel")
+            setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Parallel"], "Parallel")
+            setp("DigiFormerType", DIGIFORMER_TYPE["Bypass"], "Bypass")
+            setp("DigiFormerAmount", 0.0)
+            if f2_bypass:
                 setp("Filter2State", FILTER2_STATE["Off"], "Off")
                 setp("FilterLink", FILTER_LINK["Single"], "Single")
             else:
-                setp("FilterFormerRouting", FILTER_FORMER_ROUTING["Parallel"], "Parallel")
-                setp("DigiFormerType", DIGIFORMER_TYPE["Bypass"], "Bypass")
-                setp("DigiFormerAmount", 0.0)
-                if f2_bypass:
-                    setp("Filter2State", FILTER2_STATE["Off"], "Off")
-                    setp("FilterLink", FILTER_LINK["Single"], "Single")
-                else:
-                    setp("Filter2State", FILTER2_STATE["Active"], "Active")
-                    # The v8 template defaults to Boost (1.0), which ignores Cutoff 2 /
-                    # Resonance 2. Parallel therefore needs Independent so F2 is audible
-                    # at all (A2, profiling 2026-11-21).
-                    setp("FilterLink", FILTER_LINK["Independent"], "Independent")
-    if m2 and not f2_via_former:
+                setp("Filter2State", FILTER2_STATE["Active"], "Active")
+                # The v8 template defaults to Boost (1.0), which ignores Cutoff 2 /
+                # Resonance 2. Parallel therefore needs Independent so F2 is audible
+                # at all (A2, profiling 2026-11-21).
+                setp("FilterLink", FILTER_LINK["Independent"], "Independent")
+    if m2:
         # v14/v15 have a separate Filter2Type; writing only Filter12Type (F1) left
         # F2 on the device default 12dB LP -> "type defekt" in the parallel test.
-        # Skip when F2 lives in the DigiFormer (f2_via_former) — Filter2 stage is Off.
         setp("Filter2Type", FILTER12_TYPE[m2], m2)
     if comb_first:
         # The Filter1 stage holds Blofeld F2: its cutoff/reso/velo/env belong to F2.
@@ -1427,11 +1405,6 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             # otherwise they go nowhere (A001 Velocity->F2 Cutoff etc.).
             d_disp = {"Filter2 Cutoff": "DF Amount", "Filter2 Reso": "DF Color",
                       "Filter2 Pan": "DF Pan"}.get(d_disp, d_disp)
-        elif f2_via_former:
-            # 2026-12: parallel mode with F2 (HP 12dB) in the DigiFormer -> same
-            # remapping as serial: F2 modulations must target the Former.
-            d_disp = {"Filter2 Cutoff": "DF Amount", "Filter2 Reso": "DF Color",
-                      "Filter2 Pan": "DF Pan"}.get(d_disp, d_disp)
         if s_disp and d_disp:
             mrow_resolved(slot, s_disp, ctrl_disp, product, d_disp, amt)
             if approx:
@@ -1457,8 +1430,6 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                 d_disp = "Filter1 Cutoff" if n == 1 else "Filter2 Cutoff"
                 if n == 2 and seriell and not f2_bypass:
                     d_disp = "DF Amount"   # serial: F2 lives in the DigiFormer (P1-2)
-                elif n == 2 and f2_via_former:
-                    d_disp = "DF Amount"   # parallel HP 12dB: F2 in DigiFormer (2026-12)
             if s_disp:
                 amt_raw = p[f"Filter {n} Mod Amount"]
                 if s_disp == "Wheel":
@@ -1535,8 +1506,6 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                     d_disp = f"Filter{n} {d_base}"
                     if n == 2 and seriell and not f2_bypass:
                         d_disp = "DF Amount" if d_base == "Cutoff" else "DF Pan"
-                    elif n == 2 and f2_via_former:
-                        d_disp = "DF Amount" if d_base == "Cutoff" else "DF Pan"
                 if s_disp:
                     mrow_resolved(hw, s_disp, ctrl_disp, product, d_disp, amt,
                                   plain_amt=(bipolar_amount_full(amt)
@@ -1595,7 +1564,7 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     # F2 alone is env-driven stayed silent (E073 @ slot 272: F1 env 64 = neutral
     # -> row displayed 0%, "kein Sound"; F2 env raw 107 belongs there. Ear anchor
     # 2026-12-02: +43 Blofeld display -> +76% Iridium row = df_env_amount()).
-    if (seriell and not f2_bypass) or comb_first or f2_via_former:
+    if (seriell and not f2_bypass) or comb_first:
         df_env_raw = p["Filter 1 Env Amount"] if comb_first else p["Filter 2 Env Amount"]
         slot += 1
         setp(f"MatrixSrc{slot}", MATRIX_SRC["Filter1 Env"], "Filter1 Env")
