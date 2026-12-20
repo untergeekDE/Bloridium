@@ -385,10 +385,14 @@ def glide_rate_norm(raw: int) -> float:
 
 # ---- LFO clock: Blofeld sync speed (SysEx doc 4.6) -> Iridium SyncRatio ----
 # Blofeld LFO speed raw (Sync=1): raw//2 -> bars per cycle (fractions < 1 bar decimal)
+# FIX 2026-12: removed extra 0.5 at index 48 that shifted all triplet/dotted/small
+# note values by one position (E098 S&H LFO ran at 2x speed: raw 119 "1/32." mapped
+# to 0.0625=1/16 instead of 0.046875=3/64). Array now aligns 1:1 with _lfo_bars
+# in blofeld_dump.py (63 entries, indices 0-62).
 BLO_LFO_BARS = [1280, 1152, 1024, 896, 768, 640, 576, 512, 448, 384, 320, 288, 256, 224, 192,
                 160, 144, 128, 112, 96, 80, 72, 64, 56, 48, 40, 36, 32, 28, 24, 20, 18, 16,
                 14, 12, 10, 9, 8, 7, 6, 5, 4, 3.5, 3, 2.5, 2, 1.5, 1,
-                0.5, 2/3, 0.5, 0.375, 1/3, 0.25, 0.1875, 1/6, 0.125, 0.09375, 1/12, 0.0625,
+                2/3, 0.5, 0.375, 1/3, 0.25, 0.1875, 1/6, 0.125, 0.09375, 1/12, 0.0625,
                 0.046875, 1/24, 0.03125, 1/48]
 # Iridium LfoN SyncRatio index -> beats per cycle (display values of own OS4 exports:
 # 0->1024, 11->24, 12->16, 15->6, 16->1/1=4 beats, 22->1/8=.5, 23->1/16 dot=.375, 24->1/16=.25)
