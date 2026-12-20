@@ -5,7 +5,11 @@ Used by pyproject.toml (dynamic version), the CLI (--version), the web app
 imports so the web app can read it without loading the package.
 """
 
-__version__ = "0.8.0"  # 2026-12: 5-slot FX chain (signal-flow order Drive->Mod->Delay->Reverb),
+__version__ = "0.8.1"  # 2026-12-08: KeyboardOctOffset=4.0 (+1 oct, Blofeld/Iridium base-octave
+# compensation, verified live E010@209); neutral mod amounts (64) no longer emit matrix
+# rows (phantom-modulation fix); envelope AttackCurve RC->Lin + FreeEnv3; QUIR timing fixes
+# (delayed-response handling, PID disk cache in tune_sound.py)
+# 0.8.0 (2026-12): 5-slot FX chain (signal-flow order Drive->Mod->Delay->Reverb),
 # Triple FX expansion (Drive+Chorus+S&H via DF Bit Crusher), tune_sound.py QUIR tuning tool
 # 0.7.8 (2026-12-06): Filter-N-Mod non-wheel rows 0.105 scale (user ear 8%); LFO speed re-anchors raw 35/50/58
 # 0.7.7 (2026-12-06): wheel rows back to uniform 1/4 (ear verdict; 0.7.6's cutoff 1/16 was inaudible)
