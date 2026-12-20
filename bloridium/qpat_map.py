@@ -620,6 +620,23 @@ def blofeld_reso_norm(raw) -> float:
     return _anchor_norm(raw, RESO_ANCHORS)
 
 
+def filter_keytrack_norm(raw) -> float:
+    """Blofeld filter keytrack raw 0..127 -> Iridium FilterNKeytrack norm 0..1.
+
+    Blofeld: -200%..+196% (64 = 0%, offset binary, ASYMMETRIC: 64 steps down
+    for -200%, 63 steps up for +196%). Iridium: -200%..+200% (0.5 = 0%, symmetric).
+    FIX 2026-12: norm(raw) was wrong — raw 64 mapped to 0.504 (+1.6% instead of 0%),
+    raw 96 (+100%) mapped to 0.756 (+102.4%). Piecewise-linear map:
+      raw 0..64:   norm = (raw/64) * 0.5            (-200%..0%)
+      raw 64..127: norm = 0.5 + ((raw-64)/63)*0.49  (0%..+196%)
+    Anchors: raw 64 -> 0.5000 (0%), raw 96 -> 0.7489 (+100%), raw 127 -> 0.9900 (+196%).
+    """
+    raw = max(0, min(127, int(raw)))
+    if raw <= 64:
+        return (raw / 64.0) * 0.5
+    return 0.5 + ((raw - 64) / 63.0) * 0.49
+
+
 # Envelope time calibration (measured live 2026-11-22 with the clean test patch,
 # Lin curves, 10-90 % attack / -20 dB decay). The Blofeld times and the Iridium
 # norm are both non-linear; the old raw/127 mapping was up to ~3x off.
@@ -1347,19 +1364,18 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         else:
             unmapped.append("Per-Osc F1/F2 Balance in parallel mode "
                             "(only global FilterLevel/Filter2Level)")
-    # Filter keytrack: Blofeld raw 0..127 = -200%..+196% (64 = 0%, offset binary!),
-    # Iridium FilterNKeytrack norm 0..1 = -200%..+200% (0.5 = 0%) -> directly norm(raw).
-    # ATTENTION: the earlier (kt-64)/64 gave -1..+1 (raw 64 -> 0.0 = "-200%" on the Iridium!)
-    # Anchors: Don Solaris pairs raw 64 -> 0.5000, raw 96 -> 0.7500 (norm(96)=0.756).
+    # Filter keytrack: use filter_keytrack_norm (module-level, see there for details).
+    # FIX 2026-12: norm(raw) was wrong — raw 64 mapped to 0.504 (+1.6% instead of 0%),
+    # raw 96 (+100%) mapped to 0.756 (+102.4%).
     if comb_first:
         # the Filter1 stage holds Blofeld F2 -> F2's keytrack there; F1's (comb)
         # keytrack has no DigiFormer pendant
-        setp("Filter1Keytrack", norm(p["Filter 2 Keytrack"]))
-        setp("Filter2Keytrack", norm(p["Filter 2 Keytrack"]))
+        setp("Filter1Keytrack", filter_keytrack_norm(p["Filter 2 Keytrack"]))
+        setp("Filter2Keytrack", filter_keytrack_norm(p["Filter 2 Keytrack"]))
     else:
         for n in (1, 2):
             kt = p[f"Filter {n} Keytrack"]
-            setp(f"Filter{n}Keytrack", norm(kt))
+            setp(f"Filter{n}Keytrack", filter_keytrack_norm(kt))
 
     # --- modulation/matrix: Blofeld 16 slots -> Iridium matrix slots ---
     slot = 0

@@ -205,7 +205,7 @@ def test_e050_comb_first_f1_comb_moves_to_former_before_filter():
     assert ov["Filter1CutOff"][0] == pytest.approx(qpat_map.blofeld_cutoff_norm(p["Filter 2 Cutoff"]))
     assert ov["Filter1Reso"][0] == pytest.approx(qpat_map.blofeld_reso_norm(p["Filter 2 Resonance"]))
     assert ov["Filter1EnvAmount"][0] == pytest.approx(qpat_map.norm(p["Filter 2 Env Amount"]))
-    assert ov["Filter1Keytrack"][0] == pytest.approx(qpat_map.norm(p["Filter 2 Keytrack"]))
+    assert ov["Filter1Keytrack"][0] == pytest.approx(qpat_map.filter_keytrack_norm(p["Filter 2 Keytrack"]))
     # the comb opens with the filter env, too (DF env slot, F1's amount)
     assert any(v[1] == "DF Amount" and ov[f"MatrixSrc{k[9:]}"][1] == "Filter1 Env"
                for k, v in ov.items() if k.startswith("MatrixDst"))
@@ -272,18 +272,21 @@ def test_resonance_self_oscillation_calibration():
 
 
 def test_filter_keytrack_bipolar(overrides):
-    # Blofeld F1 Keytrack raw 0..127 = -200%..+196% (64 = 0%, offset binary);
-    # Iridium Filter1Keytrack norm 0..1 = -200%..+200% (0.5 = 0%) -> norm(raw).
-    # Anchor Don-Solaris: raw 64 -> 0.5000, raw 96 -> 0.7500. A043 has raw 96.
-    assert overrides["Filter1Keytrack"][0] == pytest.approx(96 / 127)
+    # Blofeld F1 Keytrack raw 0..127 = -200%..+196% (64 = 0%, offset binary,
+    # asymmetric); Iridium Filter1Keytrack norm 0..1 = -200%..+200% (0.5 = 0%).
+    # FIX 2026-12: piecewise-linear map (was norm(raw) = raw/127 which gave
+    # raw 96 -> 0.756 = +102.4% instead of +100%).
+    # raw 96 = +99.6% -> norm 0.7489.
+    assert overrides["Filter1Keytrack"][0] == pytest.approx(0.5 + (32/63)*0.49)
 
 
 def test_filter_keytrack_neutral_64_maps_to_half():
-    # A019 Tines DocT: F1 Keytrack 64 (0%) must NOT become -200% (norm 0)
+    # A019 Tines DocT: F1 Keytrack 64 (0%) must map to exactly 0.5 (0%),
+    # not 64/127 = 0.504 (+1.6%). FIX 2026-12.
     parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / "dumps/blofeld_sndd_A019_20261108_233101.bin"))
     ov, _unmapped = qpat_map.blofeld_to_qpat_params(parsed)
-    assert ov["Filter1Keytrack"][0] == pytest.approx(64 / 127)
-    assert ov["Filter2Keytrack"][0] == pytest.approx(64 / 127)
+    assert ov["Filter1Keytrack"][0] == pytest.approx(0.5)
+    assert ov["Filter2Keytrack"][0] == pytest.approx(0.5)
 
 
 def test_a019_wavetable_mapped():
