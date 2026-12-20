@@ -1263,12 +1263,12 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
                      if bk in ("Attack", "Decay") else norm(p[f"Envelope {n} {bk}"]))
             setp(ik, value, f"{p[f'Envelope {n} {bk}']} raw")
 
-    # --- envelope curves: Attack = RC, Decay/Release = Exp (user decision 2026-11-22).
-    # The old all-Lin setting made releases audibly too long ("Lin statt Exp"); it had
-    # been chosen in 2026-11-21 against the template default Attack=RC, before the
-    # envelope times were calibrated. Curve enum (factory qpats): 0=Exp, 1=RC, 2=Lin.
-    for grp in ("AmpEnv", "Filter1", "Filter2", "FreeEnv1", "FreeEnv2"):
-        setp(f"{grp}AttackCurve", 1.0, "RC")
+    # --- envelope curves: Attack = Lin, Decay/Release = Exp (user decision 2026-12-08,
+    # supersedes 2026-11-22 RC attack). Blofeld Envelope Mode 0 = linear attack;
+    # RC attack sounded wrong on A/B (E010 @ 209). Decay/Release stay Exp — all-Lin
+    # made releases audibly too long. Curve enum (factory qpats): 0=Exp, 1=RC, 2=Lin.
+    for grp in ("AmpEnv", "Filter1", "Filter2", "FreeEnv1", "FreeEnv2", "FreeEnv3"):
+        setp(f"{grp}AttackCurve", 2.0, "Lin")
         setp(f"{grp}DecayCurve", 0.0, "Exp")
         setp(f"{grp}ReleaseCurve", 0.0, "Exp")
 

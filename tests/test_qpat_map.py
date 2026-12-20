@@ -1098,11 +1098,13 @@ def test_e048_modifier_product_rebuilds_silent_osc_mix_rows():
     assert not any("Modulation 1" in u or "Modulation 2" in u for u in unm)
 
 
-def test_envelope_curves_rc_exp_exp(overrides):
-    # user decision 2026-11-22: Attack = RC, Decay/Release = Exp. The old all-Lin
-    # mapping made releases audibly too long.
-    for grp in ("AmpEnv", "Filter1", "Filter2", "FreeEnv1", "FreeEnv2"):
-        assert overrides[f"{grp}AttackCurve"] == (1.0, "RC")
+def test_envelope_curves_lin_exp_exp(overrides):
+    # user decision 2026-12-08 (supersedes 2026-11-22 RC attack): Attack = Lin,
+    # Decay/Release = Exp. Blofeld Envelope Mode 0 = linear attack; RC sounded
+    # wrong on A/B (E010 @ 209). All-Lin made releases too long, so Decay/Release
+    # stay Exp.
+    for grp in ("AmpEnv", "Filter1", "Filter2", "FreeEnv1", "FreeEnv2", "FreeEnv3"):
+        assert overrides[f"{grp}AttackCurve"] == (2.0, "Lin")
         assert overrides[f"{grp}DecayCurve"] == (0.0, "Exp")
         assert overrides[f"{grp}ReleaseCurve"] == (0.0, "Exp")
 
