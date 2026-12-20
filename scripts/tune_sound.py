@@ -206,6 +206,9 @@ def main(argv=None) -> int:
                     help="directory of .qpat files (batch mode)")
     ap.add_argument("--slot-start", type=int, default=200,
                     help="first slot number for batch mode (default: 200)")
+    ap.add_argument("--slots", default=None,
+                    help="comma-separated slot numbers to process (batch mode filter, "
+                    "e.g. '209,218,221,253,272,292,297')")
     ap.add_argument("--load-slot", type=int, default=None,
                     help="load this slot before tuning (single mode)")
     ap.add_argument("--slot", type=int, default=None,
@@ -237,14 +240,25 @@ def main(argv=None) -> int:
         if not qpat_files:
             print(f"no .qpat files in {args.batch_dir}")
             return 1
-        print(f"batch: {len(qpat_files)} qpats from {args.batch_dir}")
-        print(f"slots: {args.slot_start}..{args.slot_start + len(qpat_files) - 1}")
+
+        # Build slot assignment: file index -> slot number
+        file_slots = [(i, args.slot_start + i, qp) for i, qp in enumerate(qpat_files)]
+
+        # Apply --slots filter if given
+        if args.slots:
+            wanted_slots = {int(s.strip()) for s in args.slots.split(",") if s.strip()}
+            file_slots = [(i, s, qp) for i, s, qp in file_slots if s in wanted_slots]
+            if not file_slots:
+                print(f"no matching slots in {args.slots}")
+                return 1
+
+        print(f"batch: {len(file_slots)} qpats from {args.batch_dir}")
+        print(f"slots: {', '.join(str(s) for _, s, _ in file_slots)}")
 
         with Iridium(**kwargs) as irr:
             results = []
-            for i, qp_path in enumerate(qpat_files):
-                slot = args.slot_start + i
-                print(f"\n[{i + 1}/{len(qpat_files)}] slot {slot}: {qp_path.name}",
+            for idx, (i, slot, qp_path) in enumerate(file_slots):
+                print(f"\n[{idx + 1}/{len(file_slots)}] slot {slot}: {qp_path.name}",
                       flush=True)
                 r = tune_one(irr, qp_path, args,
                              load_slot_n=slot, save_slot_n=slot)
