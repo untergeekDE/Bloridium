@@ -473,7 +473,10 @@ def test_e005_lfo_key_sync_is_not_tempo_sync():
 def test_e011_lfo3_really_clocked_keeps_tempo_sync():
     # E011 LFO3: Sync=1 AND Clocked=1, speed raw 114 -> Global mode AND Iridium
     # tempo sync On with the SyncRatio from the clock index (raw 114 = 0.09375
-    # bars = 0.375 beats -> ratio index 23 = "1/16 dot").
+    # bars = 0.375 beats -> ratio index 24 = "1/16 dotted").
+    # FIX 2026-12: was 23 with the old IRR_SYNC_BEATS table that was missing
+    # triplet values. Empirically verified on device: SyncRatio=24 displays
+    # "1/16 dotted" = 0.375 beats.
     parsed = bd.parse_sndd((REPO / "dumps/banks/E/E011.bin").read_bytes())
     p = parsed["params"]
     raw = parsed["sdata"][161 + 2 * 12]     # LFO 3 Speed
@@ -484,7 +487,7 @@ def test_e011_lfo3_really_clocked_keeps_tempo_sync():
     assert ov["Lfo3Global"] == (1.0, "Global")
     assert ov["Lfo3SyncRatio"][0] == pytest.approx(
         qpat_map.iridium_sync_ratio_index(qpat_map.blofeld_lfo_clock_beats(raw)))
-    assert ov["Lfo3SyncRatio"][0] == 23.0
+    assert ov["Lfo3SyncRatio"][0] == 24.0
 
 
 def test_converted_file_is_version_14(parsed, tmp_path):

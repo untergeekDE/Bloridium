@@ -394,10 +394,17 @@ BLO_LFO_BARS = [1280, 1152, 1024, 896, 768, 640, 576, 512, 448, 384, 320, 288, 2
                 14, 12, 10, 9, 8, 7, 6, 5, 4, 3.5, 3, 2.5, 2, 1.5, 1,
                 0.75, 2/3, 0.5, 0.375, 1/3, 0.25, 0.1875, 1/6, 0.125, 0.09375, 1/12, 0.0625,
                 0.046875, 1/24, 0.03125, 1/48]
-# Iridium LfoN SyncRatio index -> beats per cycle (display values of own OS4 exports:
-# 0->1024, 11->24, 12->16, 15->6, 16->1/1=4 beats, 22->1/8=.5, 23->1/16 dot=.375, 24->1/16=.25)
+# Iridium LfoN SyncRatio index -> beats per cycle.
+# EMPIRICALLY VERIFIED 2026-12 via device display readback (Lfo2SyncRatio pid 2207):
+#   22="1/4 trip"(0.667), 23="1/8"(0.5), 24="1/16 dotted"(0.375), 25="1/8 trip"(0.333),
+#   26="1/16"(0.25), 27="1/32 dotted"(0.1875), 28="1/16 trip"(0.167), 29="1/32"(0.125),
+#   30="1/64 dotted"(0.094).
+# Lower indices from factory qpat display strings: 16="4", 18="2", 19="1.5", 20="1",
+#   21=".75", 22=".5"(old fw). v15 reference: 22="1/4 trip", 23="1/8".
+# The old table was MISSING triplet values from index 22 on, shifting everything.
 IRR_SYNC_BEATS = [1024, 768, 512, 384, 256, 192, 128, 96, 64, 48, 32, 24, 16, 12, 8, 6, 4,
-                  3, 2, 1.5, 1, 0.75, 0.5, 0.375, 0.25, 0.1875, 0.125, 0.0833]
+                  3, 2, 1.5, 1, 0.75, 2/3, 0.5, 0.375, 1/3, 0.25, 0.1875, 1/6, 0.125,
+                  0.09375, 1/12, 0.0625, 0.046875]
 
 
 def blofeld_lfo_clock_beats(raw: int) -> float:
