@@ -196,8 +196,8 @@ def test_e050_comb_first_f1_comb_moves_to_former_before_filter():
     assert ov["DigiFormerType"] == (4.0, "Comb-")
     assert ov["DigiFormerAmount"][0] == pytest.approx(qpat_map.blofeld_cutoff_norm(p["Filter 1 Cutoff"]))
     assert ov["DigiFormerColor"][0] == pytest.approx(qpat_map.norm(p["Filter 1 Resonance"]))
-    # Filter 1 stage = Blofeld F2 (Notch approximation), F2 stage off
-    assert ov["Filter12Type"] == (15.0, "24dB BP")
+    # Filter 1 stage = Blofeld F2 (Notch12dB -> 12dB BP), F2 stage off
+    assert ov["Filter12Type"] == (12.0, "12dB BP")
     assert ov["FilterState"] == (0.0, "Active")
     assert ov["Filter2State"] == (2.0, "Off")
     assert ov["FilterLink"] == (0.0, "Single")

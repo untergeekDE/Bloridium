@@ -3,19 +3,19 @@
 
 Problem: The Iridium FILTER12_TYPE has no 12dB HP — only 24dB HP. The steeper
 slope changes the perceived cutoff point. This script measures the actual
--3dB point (or spectral centroid shift) for both devices across a range of
-cutoff values, then derives a compensation curve.
+spectral centroid for both devices across a range of cutoff values, then
+derives a compensation curve.
 
-Method (INIT framework, mirrors calib_lfo_cutoff.py):
-  - Init patch, single saw oscillator (harmonics make the filter visible)
-  - F1 bypassed, F2 = HP (Blofeld: HP 12dB, Iridium: 24dB HP)
-  - Sweep cutoff raw values, measure spectral centroid of the output
-  - The HP filter removes low frequencies -> centroid rises with cutoff
-  - Compare centroid trajectories -> derive offset curve
+Method:
+  - User sets up INIT patches manually (F2=HP, F1=Bypass, Saw osc)
+  - Script automatically sweeps F2 cutoff via MIDI CC (Blofeld) / QUIR (Iridium)
+  - Measures spectral centroid + low-band energy of the output
+  - HP filter removes lows -> centroid rises with cutoff
+  - Compare trajectories -> derive offset curve
 
 Usage:
   python3 scripts/calib_hp_cutoff.py --check     # verify connections
-  python3 scripts/calib_hp_cutoff.py --run       # run measurement
+  python3 scripts/calib_hp_cutoff.py --run       # run measurement (auto sweep)
   python3 scripts/calib_hp_cutoff.py --report    # show results
 
 Writes recordings/hp_cutoff_calib.jsonl.
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -34,7 +35,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
 
-from bloridium import audio, midi, blofeld_dump as bd, workflow  # noqa: E402
+from bloridium import audio, midi  # noqa: E402
 from _device_tool import Iridium  # noqa: E402
 
 SR = audio.SAMPLERATE
@@ -48,6 +49,9 @@ NOTE = 60
 DUR = 1.5
 # Cutoff raw values to sweep (avoid extremes where filter is fully open/closed)
 CUTOFF_RAWS = [16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112]
+
+# Blofeld MIDI CC for Filter 2 Cutoff
+BLO_F2_CUTOFF_CC = 80
 
 
 def spectral_centroid(x: np.ndarray, sr: int) -> float:
@@ -79,6 +83,12 @@ def log_record(rec: dict) -> None:
         f.write(json.dumps(rec) + "\n")
 
 
+def blofeld_cutoff_norm(raw: int) -> float:
+    """Blofeld cutoff raw 0..127 -> normalized 0..1 (same curve as qpat_map)."""
+    from bloridium import qpat_map
+    return qpat_map.blofeld_cutoff_norm(raw)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", help="verify connections only")
@@ -99,20 +109,17 @@ def main(argv=None) -> int:
         return 0
 
     blo = midi.connect("blofeld")
-    irr = midi.connect("iridium")
 
     try:
         # Hygiene
-        for s in (blo, irr):
-            for ch in range(16):
-                s.control_change(123, 0, channel=ch)
+        for ch in range(16):
+            blo.control_change(123, 0, channel=ch)
         for ch in range(16):
             blo.control_change(7, 127, channel=ch)
         time.sleep(0.4)
 
         if args.check:
             print("Connections OK")
-            # Quick level check
             blo.note_on(note=NOTE, velocity=100, channel=blo.channel)
             time.sleep(0.2)
             d = audio.record(duration=0.5, channels=None)
@@ -127,22 +134,43 @@ def main(argv=None) -> int:
 
         print("=== HP cutoff calibration ===")
         print(f"Sweeping {len(CUTOFF_RAWS)} cutoff values, {DUR}s per measurement")
-        print(f"Blofeld ch: {BLO_CH}, Iridium ch: {IRR_CH}")
         print()
-        print("SETUP REQUIRED (manual):")
-        print("  Blofeld: INIT patch, Osc1=Saw, F1=Bypass, F2=HP 12dB")
-        print("  Iridium: INIT patch, Osc1=Saw, F1=Bypass, F2=24dB HP")
-        print("  Both: same cutoff raw value, reso=0, no env/mod")
+        print("SETUP REQUIRED (manual, one-time):")
+        print("  Blofeld: INIT patch, Osc1=Saw, F1=Bypass, F2=HP 12dB, reso=0")
+        print("  Iridium: INIT patch, Osc1=Saw, F1=Bypass, F2=24dB HP, reso=0")
+        print("  Both: no env/mod on F2 cutoff, keytrack=0")
         print()
-        input("Press Enter when ready...")
+        print("The script will automatically sweep F2 cutoff on both devices.")
+        print()
+        input("Press Enter when both devices are ready...")
+
+        # Connect to Iridium via QUIR for automated cutoff control
+        print("Connecting to Iridium QUIR...", flush=True)
+        irr_q = Iridium()
+        irr_q.drain(quiet=0.2, max_s=2.0)
+
+        # Resolve Filter2CutOff pid
+        r = irr_q.cmd("find-pid Filter2CutOff", wait=0.4, timeout=2.0)
+        m = re.search(r"pid (\d+)", r)
+        if not m:
+            print(f"ERROR: cannot resolve Filter2CutOff pid: {r!r}")
+            irr_q.close()
+            return 1
+        f2_cutoff_pid = int(m.group(1))
+        print(f"Filter2CutOff pid: {f2_cutoff_pid}")
 
         results = []
         for raw in CUTOFF_RAWS:
             print(f"\n--- cutoff raw {raw} ---", flush=True)
 
-            # The user needs to set the cutoff on both devices manually.
-            # We just record and measure.
-            input(f"  Set cutoff={raw} on BOTH devices, then Enter...")
+            # Set cutoff on Blofeld via CC 80
+            blo.control_change(BLO_F2_CUTOFF_CC, raw, channel=blo.channel)
+            time.sleep(0.1)
+
+            # Set cutoff on Iridium via QUIR
+            norm_val = blofeld_cutoff_norm(raw)
+            irr_q.line(f"set-param {f2_cutoff_pid} {norm_val:.6f}", wait=0.05)
+            time.sleep(0.15)
 
             # Record Blofeld
             blo.note_on(note=NOTE, velocity=100, channel=blo.channel)
@@ -153,10 +181,10 @@ def main(argv=None) -> int:
             time.sleep(0.3)
 
             # Record Iridium (Part 1 = ch 5)
-            irr.note_on(note=NOTE, velocity=100, channel=5)
+            irr_q.note_on(note=NOTE, velocity=100, channel=5)
             time.sleep(0.15)
             d = audio.record(duration=DUR, channels=None)
-            irr.note_off(note=NOTE, channel=5)
+            irr_q.note_off(note=NOTE, channel=5)
             irr_x = np.asarray(d[list(IRR_CH), :], dtype=np.float64).mean(axis=0)
             time.sleep(0.3)
 
@@ -182,20 +210,22 @@ def main(argv=None) -> int:
                   f"rms={rec['irr_rms']:.4f}")
             print(f"  delta centroid: {irr_cent - blo_cent:+7.1f} Hz")
 
+        irr_q.close()
+
         # Summary
         print("\n=== Summary ===")
-        print(f"{'raw':>4} {'BLO cent':>10} {'IRR cent':>10} {'delta':>8}")
+        print(f"{'raw':>4} {'BLO cent':>10} {'IRR cent':>10} {'delta':>8} {'BLO low':>9} {'IRR low':>9}")
         for r in results:
             d = r["irr_centroid"] - r["blo_centroid"]
             print(f"{r['cutoff_raw']:4d} {r['blo_centroid']:10.1f} "
-                  f"{r['irr_centroid']:10.1f} {d:+8.1f}")
+                  f"{r['irr_centroid']:10.1f} {d:+8.1f} "
+                  f"{r['blo_low_db']:9.1f} {r['irr_low_db']:9.1f}")
 
         print(f"\nLogged to {LOG}")
         return 0
 
     finally:
         blo.close()
-        irr.close()
 
 
 if __name__ == "__main__":

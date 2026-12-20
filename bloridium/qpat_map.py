@@ -28,9 +28,12 @@ OSC_TYPE = {"Wavetable": 0.0, "Waveform": 1.0, "Particle": 2.0, "Resonator": 3.0
             "Kernels": 4.0, "Seeds": 5.0, "Off": 6.0}
 WF_SHAPE = {"Sawtooth": 0.0, "Sine": 1.0, "Triangle": 2.0, "Square": 3.0,
             "Pink Noise": 4.0, "White Noise": 5.0}
-FILTER12_TYPE = {"12dB LP": 0.0, "12dB sat. LP": 1.0, "24dB LP": 3.0,
-                 "24dB sat. LP": 4.0, "24dB dirty LP": 5.0,
-                 "24dB HP": 9.0, "24dB BP": 15.0}
+FILTER12_TYPE = {"12dB LP": 0.0, "12dB sat. LP": 1.0, "12dB dirty LP": 2.0,
+                 "24dB LP": 3.0, "24dB sat. LP": 4.0, "24dB dirty LP": 5.0,
+                 "12dB HP": 6.0, "12dB sat. HP": 7.0, "12dB dirty HP": 8.0,
+                 "24dB HP": 9.0, "24dB sat. HP": 10.0, "24dB dirty HP": 11.0,
+                 "12dB BP": 12.0, "12dB sat. BP": 13.0, "12dB dirty BP": 14.0,
+                 "24dB BP": 15.0, "24dB sat. BP": 16.0, "24dB dirty BP": 17.0}
 # DigiFormerType (v14, from own OS4 exports) - sits in the chain AFTER the filter
 # (FilterFormerRouting 'Filter > Former') and thus corresponds to Blofeld filter 2
 DIGIFORMER_TYPE = {"Bypass": 0.0, "Drive": 1.0, "Gain": 2.0, "Comb+": 3.0, "Comb-": 4.0,
@@ -87,9 +90,9 @@ BLOFELD_FILTER_TO_IRIDIUM = {
     # FilterType=12dB LP and sounded wrong; 24dB LP is a valid Filter12Type in
     # factory qpats without touching Filter1Model).
     "Bypass": None, "LP 24dB": "24dB LP", "LP 12dB": "12dB LP", "PPG LP": "24dB LP",
-    "BP 24dB": "24dB BP", "BP 12dB": "24dB BP",
-    "HP 24dB": "24dB HP", "HP 12dB": "24dB HP",
-    "Notch24dB": "24dB BP", "Notch12dB": "24dB BP",
+    "BP 24dB": "24dB BP", "BP 12dB": "12dB BP",
+    "HP 24dB": "24dB HP", "HP 12dB": "12dB HP",
+    "Notch24dB": "24dB BP", "Notch12dB": "12dB BP",
     "Comb+": "24dB BP", "Comb-": "24dB BP",
 }
 # Blofeld FX-Type (Spec 5.1) -> Iridium FX slot type.
