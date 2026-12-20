@@ -1240,6 +1240,12 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
     # --- amp ---
     setp("MainVolume", main_volume_norm(p.get("Amplifier Volume", 127)))  # L2 anchors
     setp("LayerVolume", 1.0)
+    # KeyboardOctOffset: the Iridium sounds one octave BELOW the Blofeld at the
+    # same MIDI note with offset 3 (neutral). +1 (enum 4) compensates — verified
+    # live 2026-12-08, E010 @ slot 209: C3 on both, offset 3 = one octave too low,
+    # offset 4 = match, offset 5 = one octave too high. Enum (param-info pid 3690):
+    # 0=-3, 1=-2, 2=-1, 3=0, 4=+1, 5=+2, 6=+3.
+    setp("KeyboardOctOffset", 4.0, "+1 oct (Blofeld/Iridium base-octave compensation)")
     amp_velo = p.get("Amplifier Velocity", 64)
     if not isinstance(amp_velo, (int, float)):
         amp_velo = 64
