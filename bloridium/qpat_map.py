@@ -33,7 +33,8 @@ FILTER12_TYPE = {"12dB LP": 0.0, "12dB sat. LP": 1.0, "24dB LP": 3.0,
                  "24dB HP": 9.0, "24dB BP": 15.0}
 # DigiFormerType (v14, from own OS4 exports) - sits in the chain AFTER the filter
 # (FilterFormerRouting 'Filter > Former') and thus corresponds to Blofeld filter 2
-DIGIFORMER_TYPE = {"Bypass": 0.0, "Drive": 1.0, "Comb+": 3.0, "Comb-": 4.0,
+DIGIFORMER_TYPE = {"Bypass": 0.0, "Drive": 1.0, "Gain": 2.0, "Comb+": 3.0, "Comb-": 4.0,
+                   "Bit Crusher": 5.0, "Ring Mod": 6.0,
                    "Nave LP24": 7.0, "PPG LP24": 8.0, "Largo LP24": 9.0, "SVF LP24": 10.0,
                    "Nave LP12": 11.0, "Nave HP12": 18.0, "SVF HP12": 20.0}
 # Blofeld F2 type -> DigiFormer model (more faithful to the character than Filter12Type)
@@ -91,12 +92,20 @@ BLOFELD_FILTER_TO_IRIDIUM = {
     "Notch24dB": "24dB BP", "Notch12dB": "24dB BP",
     "Comb+": "24dB BP", "Comb-": "24dB BP",
 }
-# Blofeld FX-Type (Spec 5.1) -> Iridium FX1/FX2-Type
+# Blofeld FX-Type (Spec 5.1) -> Iridium FX slot type.
+# "Triple FX" is NOT in this table: it expands to Drive + Chorus + S&H (DF Bit Crusher)
+# in the FX chain allocator below (5-slot signal-flow chain, 2026-12).
 BLOFELD_FX_TO_IRIDIUM = {
     "Bypass": "Off", "Chorus": "Chorus", "Flanger": "Flanger", "Phaser": "Phaser",
-    "Overdrive": "Drive", "Triple FX": "Chorus", "Delay": "Delay", "Clk.Delay": "Delay",
+    "Overdrive": "Drive", "Delay": "Delay", "Clk.Delay": "Delay",
     "Reverb": "Reverb",
 }
+
+# Signal-flow priority for the Iridium 5-slot FX chain (lower = earlier in chain).
+# Iridium signal path: Osc -> Filter -> DF -> Amp -> FX1 -> FX2 -> FX3 -> FX4 -> FX5.
+# Classic audio order: Drive (distortion) -> Modulation -> Delay (echo) -> Reverb (space).
+FX_SIGNAL_PRIORITY = {"Drive": 1, "Chorus": 2, "Flanger": 2, "Phaser": 2,
+                      "Delay": 3, "Reverb": 4}
 
 # ---- Iridium routing/matrix enums (values from dumps/export-001 = own OS4 exports, qpat v14) ----
 OSC_DESTINATION = {"Main": 0.0, "VCA": 1.0, "DF 0 Fil 100": 2.0, "DF 100 Fil 0": 22.0}
@@ -1553,13 +1562,20 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
              f"{df_env_raw} raw (Blofeld filter {1 if comb_first else 2})")
         setp(f"MatrixOnOff{slot}", 1.0, "Active")
 
-    # --- FX ---
-    # P1-3 (ANALYSIS-2026-11-15): the mix key depends on the mapped FX TYPE, not on the
-    # slot (old: FX2=Chorus mix landed in DelayDryWet). Blofeld effect parameters per
-    # SysEx spec 5.2-5.9 (param k of FX n = parsed[f"Effect {n} Parameter {k}"]):
-    #   Chorus: p1 Speed, p2 Depth | Flanger: p1/p2 + p5 Feedback | Phaser: + p5 Feedback,
-    #   p6 Center | Overdrive: p2 Drive, p3 Post Gain | Delay (FX2): p4 Length, p5 Feedback,
-    #   p6 Cutoff | Clk.Delay (FX2): p5 Feedback, p6 Cutoff, p11 Length (0..29 = 1/96..10 bars)
+    # --- FX: 5-slot chain with signal-flow ordering (2026-12) ---
+    # The Iridium has 5 freely assignable FX slots (FX1..FX5) in a serial chain:
+    # Osc -> Filter -> DF -> Amp -> FX1 -> FX2 -> FX3 -> FX4 -> FX5.
+    # Chain order follows signal flow: Drive -> Modulation -> Delay -> Reverb.
+    # Filter Drive always gets FX1 (insert); all other effects shift to FX2..FX5.
+    # Triple FX (Blofeld spec 5.6) expands to Drive + Chorus + S&H (DF Bit Crusher
+    # when DF is free) instead of the old lossy "Triple FX -> Chorus" approximation.
+    #
+    # Blofeld effect parameters per SysEx spec 5.2-5.9 (param k of FX n =
+    # parsed[f"Effect {n} Parameter {k}"]):
+    #   Chorus: p1 Speed, p2 Depth | Flanger: p1/p2 + p5 Feedback | Phaser: + p5/p6 Center
+    #   Overdrive: p2 Drive, p3 Post Gain | Delay: p4 Length, p5 Feedback, p6 Cutoff
+    #   Clk.Delay: p5 Feedback, p6 Cutoff, p11 Length (0..29 = 1/96..10 bars)
+    #   Triple FX: p1 Speed, p2 Depth, p3 Chorus Mix, p4 Sample&Hold, p5 Overdrive
     FX_MIX_KEY = {"Chorus": "ChorusDryWet", "Flanger": "FlangerDryWet",
                   "Phaser": "PhaserDryWet", "Delay": "DelayDryWet", "Drive": "DriveDryWet"}
     FX_PARAMS = {
@@ -1570,41 +1586,17 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
         "Delay": {"DelayFeed": 5, "DelayHiCut": 6},
         "Clk.Delay": {"DelayFeed": 5, "DelayHiCut": 6},
     }
-    for n, key in ((1, "FX1Type"), (2, "FX2Type")):
-        t = p[f"Effect {n} Type"]
-        t = t if isinstance(t, str) else ""
-        ir = BLOFELD_FX_TO_IRIDIUM.get(t, "Off")
-        setp(key, FX_TYPE[ir], ir)
-        mixkey = FX_MIX_KEY.get(ir)
-        if mixkey:
-            setp(mixkey, norm(p[f"Effect {n} Mix"]))
-        elif ir not in ("Off", "Reverb") and p.get(f"Effect {n} Mix", 0):
-            unmapped.append(f"Effect {n} Mix for {ir} (no per-FX DryWet key)")
-        for ikey, pnum in FX_PARAMS.get(t, {}).items():
-            setp(ikey, norm(p.get(f"Effect {n} Parameter {pnum}", 0)))
-        if ir == "Reverb":
-            # No ReverbDryWet key exists; ReverbGain IS the reverb dry/wet (manual:
-            # "0% = dry signal only ... 100% = pure reverb"). This is a real static
-            # intermediate value, unlike the old Constant -> FX2 DryWet matrix row,
-            # whose bipolar amount could not reach a partial mix (A3).
-            # Reverb params (spec 5.9): p2 Shape -> Color, p3 Decay -> Time.
-            setp("ReverbColor", norm(p.get(f"Effect {n} Parameter 2", 0)))
-            # L8: IR reverb decays ~30 % faster -> time anchor norm(raw) * 1.3
-            setp("ReverbTime", min(1.0, REVERB_TIME_FACTOR * norm(p.get(f"Effect {n} Parameter 3", 0))))
-            setp("ReverbGain", norm(p.get(f"Effect {n} Mix", 0)),
-                 f"Reverb mix {norm(p.get(f'Effect {n} Mix', 0)):.2f}")
-        if t == "Clk.Delay":
-            # clock-synced delay: Length raw 0..29 (1/96..10 bars) -> sync index (approx)
-            setp("DelaySync", 1.0, "On")
-            setp("DelayLeftSync", min(1.0, p.get("Effect 2 Parameter 11", 0) / 29.0))
-            setp("DelayRightSync", min(1.0, p.get("Effect 2 Parameter 11", 0) / 29.0))
-
-    # --- Filter-Drive -> FX1 Drive (2026-11-21, user finding A005 @ Iridium slot 204):
-    # Blofeld "Filter 1/2 Drive" has no Iridium filter pendant (no matrix dst either) ->
-    # simulate it as Effect 1 = Drive. DriveType from the Blofeld drive curve
-    # (Iridium enum: 0 PNP, 1 Tube, 2 PickUp; Blofeld DRIVE_CURVES in blofeld_dump.py):
-    # Tube -> Tube, Pickup 1/2 -> PickUp, all clip-like curves -> PNP (approx).
     DRIVE_CURVE_TO_IRIDIUM = {"Tube": 1.0, "Pickup 1": 2.0, "Pickup 2": 2.0}
+
+    # Collect all FX contributions, then allocate to slots by signal-flow priority.
+    # Each contribution: dict with keys priority, source, iridium_type, blofeld_type,
+    # fx_n, mix_raw, params (dict of qpat_key -> normalized value), drive_curve (opt).
+    fx_contribs: list[dict] = []
+
+    # --- Filter Drive -> always FX1 (insert, 2026-11-21 user finding A005) ---
+    # Blofeld "Filter 1/2 Drive" has no Iridium filter pendant -> simulate as FX Drive.
+    # Tube -> Tube, Pickup 1/2 -> PickUp, all clip-like curves -> PNP (approx).
+    filter_drive = None
     drives = []
     for fn in (1, 2):
         dv = p.get(f"Filter {fn} Drive", 0)
@@ -1612,27 +1604,160 @@ def blofeld_to_qpat_params(parsed: dict) -> tuple[dict, list]:
             continue
         if fn == 1 and m1 == "24dB sat. LP":
             # F1 drive is already modelled by the saturating 24 dB ladder; an extra
-            # FX1 Drive would distort twice (2026-11-22).
+            # FX Drive would distort twice (2026-11-22).
             continue
         drives.append((fn, dv, p.get(f"Filter {fn} Drive Curve", "")))
     if drives:
         fno, drive, curve = max(drives, key=lambda d: d[1])
-        fx1_label = p.get("Effect 1 Type", "")
-        fx1_mix = p.get("Effect 1 Mix", 0)
-        if isinstance(fx1_label, str) and fx1_label != "Bypass" \
-                and isinstance(fx1_mix, (int, float)) and fx1_mix > 0:
-            unmapped.append(f"Effect 1 {fx1_label!r} (mix {fx1_mix}) replaced by "
-                            "filter-drive simulation FX1=Drive")
-        setp("FX1Type", FX_TYPE["Drive"], f"Drive (Filter {fno} Drive {int(drive)} simulation)")
-        setp("DriveType", DRIVE_CURVE_TO_IRIDIUM.get(curve if isinstance(curve, str) else "", 0.0),
-              f"{curve} -> DriveType")
-        setp("DriveAmount", norm(int(drive)))
+        filter_drive = (fno, int(drive), curve if isinstance(curve, str) else "")
+
+    # --- Blofeld FX1/FX2 -> contributions (Triple FX expands to 3 parts) ---
+    for n in (1, 2):
+        t = p.get(f"Effect {n} Type", "")
+        t = t if isinstance(t, str) else ""
+        if not t or t == "Bypass":
+            continue
+        mix_raw = p.get(f"Effect {n} Mix", 0)
+        mix_raw = int(mix_raw) if isinstance(mix_raw, (int, float)) else 0
+
+        if t == "Triple FX":
+            # Spec 5.6: p1 Speed, p2 Depth, p3 Chorus Mix, p4 Sample&Hold, p5 Overdrive
+            sh_raw = p.get(f"Effect {n} Parameter 4", 0)
+            od_raw = p.get(f"Effect {n} Parameter 5", 0)
+            ch_speed = p.get(f"Effect {n} Parameter 1", 0)
+            ch_depth = p.get(f"Effect {n} Parameter 2", 0)
+            ch_mix = p.get(f"Effect {n} Parameter 3", 0)
+
+            # S&H -> DF Bit Crusher (only when DF is free / Bypass)
+            if isinstance(sh_raw, (int, float)) and sh_raw > 0:
+                df_type = ov.get("DigiFormerType", (DIGIFORMER_TYPE["Bypass"], ""))[0]
+                if df_type == DIGIFORMER_TYPE["Bypass"]:
+                    setp("DigiFormerType", DIGIFORMER_TYPE["Bit Crusher"],
+                         f"Bit Crusher (Triple FX S&H {int(sh_raw)})")
+                    # Bits = 0.0 -> display "11.000" (11 bits, no bit-depth reduction)
+                    setp("DigiFormerAmount", 0.0, "Bits 11.000 (no bit reduction)")
+                    # Rate = norm(S&H raw): sample-rate reduction amount
+                    setp("DigiFormerColor", norm(int(sh_raw)),
+                         f"Rate from S&H {int(sh_raw)}")
+                else:
+                    unmapped.append(f"Triple FX Sample&Hold {int(sh_raw)} (DF not free)")
+
+            # Overdrive -> Drive contribution (insert-like within Triple FX)
+            if isinstance(od_raw, (int, float)) and od_raw > 0:
+                fx_contribs.append({
+                    "priority": FX_SIGNAL_PRIORITY["Drive"],
+                    "source": f"Triple FX (FX{n}) Overdrive",
+                    "iridium_type": "Drive",
+                    "blofeld_type": "Overdrive",
+                    "fx_n": n,
+                    "mix_raw": mix_raw,
+                    "params": {"DriveAmount": norm(int(od_raw)), "DriveGain": 0.5},
+                    "drive_curve": "",
+                })
+
+            # Chorus -> Chorus contribution
+            if isinstance(ch_mix, (int, float)) and ch_mix > 0:
+                fx_contribs.append({
+                    "priority": FX_SIGNAL_PRIORITY["Chorus"],
+                    "source": f"Triple FX (FX{n}) Chorus",
+                    "iridium_type": "Chorus",
+                    "blofeld_type": "Chorus",
+                    "fx_n": n,
+                    "mix_raw": int(ch_mix),
+                    "params": {
+                        "ChorusSpeed": norm(int(ch_speed)) if isinstance(ch_speed, (int, float)) else 0.0,
+                        "ChorusDepth": norm(int(ch_depth)) if isinstance(ch_depth, (int, float)) else 0.0,
+                    },
+                    "drive_curve": "",
+                })
+        else:
+            ir = BLOFELD_FX_TO_IRIDIUM.get(t, "Off")
+            if ir == "Off":
+                if mix_raw > 0:
+                    unmapped.append(f"Effect {n} {t!r} (mix {mix_raw}) - no Iridium mapping")
+                continue
+            params: dict[str, float] = {}
+            for ikey, pnum in FX_PARAMS.get(t, {}).items():
+                params[ikey] = norm(p.get(f"Effect {n} Parameter {pnum}", 0))
+            if ir == "Reverb":
+                # No ReverbDryWet key; ReverbGain IS the dry/wet (A3, 2026-11-21).
+                # Spec 5.9: p2 Shape -> Color, p3 Decay -> Time.
+                params["ReverbColor"] = norm(p.get(f"Effect {n} Parameter 2", 0))
+                # L8: IR reverb decays ~30% faster -> time anchor norm(raw) * 1.3
+                params["ReverbTime"] = min(1.0, REVERB_TIME_FACTOR * norm(
+                    p.get(f"Effect {n} Parameter 3", 0)))
+            if t == "Clk.Delay":
+                # Clock-synced delay: Length raw 0..29 -> sync index (approx)
+                params["DelaySync"] = 1.0
+                params["DelayLeftSync"] = min(1.0, p.get(f"Effect {n} Parameter 11", 0) / 29.0)
+                params["DelayRightSync"] = min(1.0, p.get(f"Effect {n} Parameter 11", 0) / 29.0)
+            fx_contribs.append({
+                "priority": FX_SIGNAL_PRIORITY.get(ir, 99),
+                "source": f"FX{n} {t}",
+                "iridium_type": ir,
+                "blofeld_type": t,
+                "fx_n": n,
+                "mix_raw": mix_raw,
+                "params": params,
+                "drive_curve": "",
+            })
+
+    # --- Allocate contributions to FX slots 1..5 in signal-flow order ---
+    # Iridium FX params are shared per type, not per slot: two Chorus sources
+    # (e.g. FX1=Chorus + FX2=Chorus) share ChorusSpeed/ChorusDryWet. Merge same-type
+    # contributions before allocating: later fx_n wins for params (old behavior:
+    # "FX2 params win on shared keys"), max mix wins for DryWet.
+    slot_idx = 1
+    used_types: set[str] = set()
+
+    if filter_drive:
+        fno, drive, curve = filter_drive
+        setp("FX1Type", FX_TYPE["Drive"],
+             f"Drive (Filter {fno} Drive {drive} simulation)")
+        setp("DriveType", DRIVE_CURVE_TO_IRIDIUM.get(curve, 0.0), f"{curve} -> DriveType")
+        setp("DriveAmount", norm(drive))
         setp("DriveGain", 0.5, "neutral")
-        # Blofeld filter drive is an insert: the whole signal passes the drive
-        # stage, Amount controls saturation. The Iridium Drive is an FX, so keep
-        # Dry/Wet at 100 % and use Amount (the old norm(drive) Dry/Wet made the
-        # effect 0.20/0.30x too weak at raw 32/64, see f2 profiling 2026-11-21).
+        # Filter drive is an insert: full wet, Amount controls saturation (2026-11-21).
         setp("DriveDryWet", 1.0, "full wet (insert)")
+        used_types.add("Drive")
+        slot_idx = 2
+
+    # Merge same-type contributions (shared param keys on the Iridium)
+    merged: dict[str, dict] = {}
+    for contrib in sorted(fx_contribs, key=lambda c: (c["priority"], c["fx_n"])):
+        ir_type = contrib["iridium_type"]
+        if ir_type in merged:
+            # Later fx_n overwrites params; take max mix
+            merged[ir_type]["params"].update(contrib["params"])
+            merged[ir_type]["mix_raw"] = max(merged[ir_type]["mix_raw"], contrib["mix_raw"])
+            merged[ir_type]["source"] += f" + {contrib['source']}"
+        else:
+            merged[ir_type] = dict(contrib)
+
+    for ir_type, contrib in sorted(merged.items(),
+                                   key=lambda kv: kv[1]["priority"]):
+        if slot_idx > 5:
+            unmapped.append(f"{contrib['source']} (no free FX slot, chain full)")
+            continue
+        used_types.add(ir_type)
+        setp(f"FX{slot_idx}Type", FX_TYPE[ir_type], f"{ir_type} ({contrib['source']})")
+
+        mix_raw = contrib["mix_raw"]
+        mixkey = FX_MIX_KEY.get(ir_type)
+        if mixkey:
+            setp(mixkey, norm(mix_raw))
+        elif ir_type == "Reverb":
+            setp("ReverbGain", norm(mix_raw), f"Reverb mix {norm(mix_raw):.2f}")
+        elif mix_raw > 0:
+            unmapped.append(f"{contrib['source']} Mix for {ir_type} (no per-FX DryWet key)")
+
+        for k, v in contrib["params"].items():
+            setp(k, v)
+        slot_idx += 1
+
+    # Clear unused slots (template may carry stale v8 enum values)
+    for i in range(slot_idx, 6):
+        setp(f"FX{i}Type", FX_TYPE["Off"], "Off")
 
     # --- arp (Phase 1, TODO.md §2; design ARPEGGIATOR-DESIGN-2026-11-28.md) ---
     arp_ov, arp_notes = arp_overrides(p, sdata)

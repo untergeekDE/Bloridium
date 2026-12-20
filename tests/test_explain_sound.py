@@ -24,7 +24,10 @@ def test_a020_hides_inactive_arp_and_ranks_fx_first():
     gaps, _ignored = X.unmapped_items(p)
     titles = [g["title"] for g in gaps]
     assert not any(t.startswith("Arpeggiator") for t in titles)  # arp is off
-    assert any("Chorus" in t for t in titles)                    # FX is active
+    # Since 2026-12 (5-slot FX chain): A020 has F1 Drive=12 -> FX1=Drive,
+    # FX1=Chorus shifts to FX2, FX2=Reverb shifts to FX3. No FX is lost anymore,
+    # so no "Effect N 'Chorus' replaced by filter-drive" gap entry.
+    assert not any("Chorus" in t and "Effect" in t for t in titles)
     approx = X.approximations(p)
     assert any("DigiFormer" in a["title"] for a in approx)       # serial F2
     recs = sorted(gaps + approx, key=lambda x: -x["weight"])

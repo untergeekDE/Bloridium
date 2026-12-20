@@ -650,7 +650,8 @@ def test_fx_clk_delay_params_a039():
     parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A039"]))
     assert parsed["params"]["Effect 2 Type"] == "Clk.Delay"
     ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
-    assert ov["FX2Type"][1] == "Delay"
+    assert ov["FX2Type"][0] == qpat_map.FX_TYPE["Delay"]
+    assert ov["FX2Type"][1].startswith("Delay")
     assert ov["DelayDryWet"][0] == pytest.approx(14 / 127)
     assert ov["DelaySync"][0] == 1.0
     assert ov["DelayFeed"][0] == pytest.approx(1 / 127)
@@ -767,7 +768,8 @@ def test_reverb_fx2_mix_via_reverb_gain_and_params():
     parsed["params"]["Effect 2 Parameter 2"] = 100   # Shape
     parsed["params"]["Effect 2 Parameter 3"] = 80    # Decay
     ov, unmapped = qpat_map.blofeld_to_qpat_params(parsed)
-    assert ov["FX2Type"][1] == "Reverb" and ov["FX2Type"][0] == 6.0   # runtime enum
+    assert ov["FX2Type"][0] == 6.0   # runtime enum Reverb
+    assert ov["FX2Type"][1].startswith("Reverb")
     assert ov["ReverbTime"][0] == pytest.approx(min(1.0, 1.3 * 80 / 127))  # L8 anchor ×1.3
     assert ov["ReverbColor"][0] == pytest.approx(100 / 127)
     assert ov["ReverbGain"][0] == pytest.approx(64 / 127)
@@ -945,6 +947,8 @@ def test_sync_pitch_mod_retargets_to_wf2_sync_e016():
 
 def test_filter_drive_simulated_as_fx1_drive_tube_a005():
     # A005: F1 Drive 0, F2 Drive 8 Curve "Tube" -> FX1 = Drive, DriveType = Tube (1.0)
+    # Since 2026-12 (5-slot chain): Filter Drive takes FX1, Blofeld FX1 (Chorus)
+    # shifts to FX2 instead of being replaced/lost.
     parsed = bd.parse_sndd((REPO / A005).read_bytes())
     ov, un = qpat_map.blofeld_to_qpat_params(parsed)
     assert ov["FX1Type"][0] == qpat_map.FX_TYPE["Drive"]
@@ -955,8 +959,9 @@ def test_filter_drive_simulated_as_fx1_drive_tube_a005():
     # showed Iridium strengths of 0.20/0.30x at raw 32/64 (OK at 127).
     assert ov["DriveDryWet"][0] == pytest.approx(1.0)
     assert ov["DriveGain"][0] == 0.5
-    # Blofeld FX1 war Chorus (mix 35 > 0) -> Ersatz wird als unmapped geloggt
-    assert any("replaced by filter-drive" in u and "Chorus" in u for u in un)
+    # 5-slot chain: Blofeld FX1=Chorus (mix 35) shifts to FX2, not replaced
+    assert ov["FX2Type"][0] == qpat_map.FX_TYPE["Chorus"]
+    assert not any("replaced by filter-drive" in u for u in un)
 
 
 def test_filter_drive_clipping_uses_sat_lowpass_a043():
@@ -1458,3 +1463,142 @@ def test_filter_env_amount_uses_norm_again():
     assert ov["Filter1EnvAmount"][0] == pytest.approx(86 / 127)
     assert ov["Filter2EnvAmount"][0] == pytest.approx(
         parsed["params"]["Filter 2 Env Amount"] / 127)
+
+
+# --- 2026-12: 5-slot FX chain with signal-flow ordering + Triple FX expansion ---
+
+def test_fx_chain_signal_flow_order():
+    """Drive -> Modulation -> Delay -> Reverb, regardless of Blofeld slot order."""
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A039"]))
+    p = parsed["params"]
+    # FX1=Overdrive (Drive, prio 1), FX2=Reverb (prio 4) -> Drive must come first
+    p["Effect 1 Type"] = "Overdrive"
+    p["Effect 1 Mix"] = 100
+    p["Effect 1 Parameter 2"] = 80   # Drive
+    p["Effect 1 Parameter 3"] = 60   # Post Gain
+    p["Effect 2 Type"] = "Reverb"
+    p["Effect 2 Mix"] = 64
+    p["Effect 2 Parameter 2"] = 100  # Shape
+    p["Effect 2 Parameter 3"] = 80   # Decay
+    # No filter drive -> FX1 gets the Overdrive
+    p["Filter 1 Drive"] = 0
+    p["Filter 2 Drive"] = 0
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    assert ov["FX1Type"][0] == qpat_map.FX_TYPE["Drive"], "Drive must be FX1 (signal flow)"
+    assert ov["FX2Type"][0] == qpat_map.FX_TYPE["Reverb"], "Reverb must be FX2"
+    assert ov["FX3Type"][0] == qpat_map.FX_TYPE["Off"]
+
+
+def test_fx_chain_filter_drive_shifts_others():
+    """Filter Drive takes FX1; Blofeld FX1/FX2 shift to FX2/FX3."""
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A039"]))
+    p = parsed["params"]
+    p["Filter 1 Drive"] = 0
+    p["Filter 2 Drive"] = 64
+    p["Filter 2 Drive Curve"] = "Tube"
+    p["Effect 1 Type"] = "Chorus"
+    p["Effect 1 Mix"] = 80
+    p["Effect 2 Type"] = "Delay"
+    p["Effect 2 Mix"] = 60
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    assert ov["FX1Type"][0] == qpat_map.FX_TYPE["Drive"], "Filter Drive -> FX1"
+    assert ov["FX2Type"][0] == qpat_map.FX_TYPE["Chorus"], "Chorus shifts to FX2"
+    assert ov["FX3Type"][0] == qpat_map.FX_TYPE["Delay"], "Delay shifts to FX3"
+    assert ov["FX4Type"][0] == qpat_map.FX_TYPE["Off"]
+
+
+def test_triple_fx_expands_to_drive_and_chorus():
+    """Triple FX (spec 5.6) expands to Drive + Chorus in separate slots."""
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A039"]))
+    p = parsed["params"]
+    p["Filter 1 Drive"] = 0
+    p["Filter 2 Drive"] = 0
+    p["Effect 1 Type"] = "Triple FX"
+    p["Effect 1 Mix"] = 100
+    # Spec 5.6: p1 Speed, p2 Depth, p3 Chorus Mix, p4 S&H, p5 Overdrive
+    p["Effect 1 Parameter 1"] = 90   # Chorus Speed
+    p["Effect 1 Parameter 2"] = 70   # Chorus Depth
+    p["Effect 1 Parameter 3"] = 80   # Chorus Mix
+    p["Effect 1 Parameter 4"] = 0    # S&H off (keep DF free for this test)
+    p["Effect 1 Parameter 5"] = 60   # Overdrive
+    p["Effect 2 Type"] = "Bypass"
+    ov, unmapped = qpat_map.blofeld_to_qpat_params(parsed)
+    # Drive (prio 1) -> FX1, Chorus (prio 2) -> FX2
+    assert ov["FX1Type"][0] == qpat_map.FX_TYPE["Drive"], "Triple FX Overdrive -> FX1"
+    assert ov["FX2Type"][0] == qpat_map.FX_TYPE["Chorus"], "Triple FX Chorus -> FX2"
+    assert ov["DriveAmount"][0] == pytest.approx(60 / 127)
+    assert ov["ChorusSpeed"][0] == pytest.approx(90 / 127)
+    assert ov["ChorusDepth"][0] == pytest.approx(70 / 127)
+    assert ov["ChorusDryWet"][0] == pytest.approx(80 / 127)
+
+
+def test_triple_fx_sh_to_df_bitcrusher_when_df_free():
+    """Triple FX S&H -> DF Bit Crusher (Bits=0/11.000, Rate=norm(S&H)) when DF is Bypass."""
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A039"]))
+    p = parsed["params"]
+    p["Filter 1 Drive"] = 0
+    p["Filter 2 Drive"] = 0
+    # Ensure DF is free: parallel routing with F2 bypass -> DF = Bypass
+    p["Filter Routing"] = 0  # parallel
+    p["Filter 2 Type"] = "Bypass"
+    p["Effect 1 Type"] = "Triple FX"
+    p["Effect 1 Mix"] = 100
+    p["Effect 1 Parameter 1"] = 0    # Chorus Speed (off)
+    p["Effect 1 Parameter 2"] = 0    # Chorus Depth
+    p["Effect 1 Parameter 3"] = 0    # Chorus Mix (off)
+    p["Effect 1 Parameter 4"] = 100  # S&H amount
+    p["Effect 1 Parameter 5"] = 0    # Overdrive (off)
+    p["Effect 2 Type"] = "Bypass"
+    ov, unmapped = qpat_map.blofeld_to_qpat_params(parsed)
+    assert ov["DigiFormerType"][0] == qpat_map.DIGIFORMER_TYPE["Bit Crusher"]
+    assert ov["DigiFormerAmount"][0] == 0.0, "Bits = 0.0 (display 11.000, no bit reduction)"
+    assert ov["DigiFormerColor"][0] == pytest.approx(100 / 127), "Rate = norm(S&H)"
+    assert not any("Sample&Hold" in u for u in unmapped)
+
+
+def test_triple_fx_sh_unmapped_when_df_busy():
+    """Triple FX S&H goes to unmapped when DF is already in use (e.g. as F2 model)."""
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A001"]))
+    p = parsed["params"]
+    # A001 is serial with F2 active -> DF carries the F2 filter model (not Bypass)
+    assert p["Filter Routing"] == 1
+    p["Filter 1 Drive"] = 0
+    p["Filter 2 Drive"] = 0
+    p["Effect 1 Type"] = "Triple FX"
+    p["Effect 1 Mix"] = 100
+    p["Effect 1 Parameter 4"] = 100  # S&H amount
+    p["Effect 1 Parameter 5"] = 0
+    p["Effect 1 Parameter 3"] = 0    # Chorus off
+    p["Effect 2 Type"] = "Bypass"
+    ov, unmapped = qpat_map.blofeld_to_qpat_params(parsed)
+    # DF is busy with the F2 filter model -> S&H must be unmapped
+    assert ov["DigiFormerType"][0] != qpat_map.DIGIFORMER_TYPE["Bit Crusher"]
+    assert any("Sample&Hold" in u and "DF not free" in u for u in unmapped)
+
+
+def test_fx_chain_same_type_merges():
+    """FX1=Chorus + FX2=Chorus merge into one slot (shared params, max mix)."""
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A008"]))
+    p = parsed["params"]
+    # A008 already has FX1=Chorus (mix 0) + FX2=Chorus (mix 24) + F1 Drive=8
+    ov, unmapped = qpat_map.blofeld_to_qpat_params(parsed)
+    # Filter Drive -> FX1, merged Chorus -> FX2 (not two Chorus slots)
+    assert ov["FX1Type"][0] == qpat_map.FX_TYPE["Drive"]
+    assert ov["FX2Type"][0] == qpat_map.FX_TYPE["Chorus"]
+    assert ov["FX3Type"][0] == qpat_map.FX_TYPE["Off"], "No duplicate Chorus slot"
+    # FX2's mix (24) wins over FX1's (0) via max()
+    assert ov["ChorusDryWet"][0] == pytest.approx(24 / 127)
+    assert not any("type already in chain" in u for u in unmapped)
+
+
+def test_fx_chain_clears_unused_slots():
+    """Unused FX slots are explicitly set to Off (override stale template values)."""
+    parsed = bd.parse_sndd(workflow.load_sndd_file(REPO / DUMPS_9["A039"]))
+    p = parsed["params"]
+    p["Filter 1 Drive"] = 0
+    p["Filter 2 Drive"] = 0
+    p["Effect 1 Type"] = "Bypass"
+    p["Effect 2 Type"] = "Bypass"
+    ov, _ = qpat_map.blofeld_to_qpat_params(parsed)
+    for i in range(1, 6):
+        assert ov[f"FX{i}Type"][0] == qpat_map.FX_TYPE["Off"], f"FX{i}Type must be Off"

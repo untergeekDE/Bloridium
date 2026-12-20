@@ -103,7 +103,7 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 | 77 | Filter 1 Type | Filter12Type | 🟡 approximation | Enum table v14; Notch/Comb -> BP approximation |
 | 78 | Filter 1 Cutoff | Filter1CutOff | ✅ direct | norm; device: no CC (only qpat/CC0 via .mimap) |
 | 80 | Filter 1 Resonance | Filter1Reso | 🟡 approximation | F5 anchor curve 2026-12-01 (0→0,263 · 32→0,50 · 64→0,717, Plateau 0,72 ab ~80); self-osc ≥113 → 1.0 kept |
-| 81 | Filter 1 Drive | FX1 Drive (DriveAmount/Gain/DryWet) | 🟡 approximation | insert drive: `DriveDryWet=1.0`, `DriveAmount=norm(drive)`, curve -> DriveType |
+| 81 | Filter 1 Drive | FX1 Drive (DriveAmount/Gain/DryWet) | 🟡 approximation | insert drive: `DriveDryWet=1.0`, `DriveAmount=norm(drive)`, curve -> DriveType. 2026-12: always FX1, other FX shift to FX2+ (no longer replaces FX1) |
 | 82 | Filter 1 Drive Curve | DriveType | 🟡 approximation | Tube/Pickup/PNP; other Blofeld curves -> PNP |
 | 86 | Filter 1 Keytrack | Filter1Keytrack | ✅ direct | norm(raw); **Test E (2 Noten, 2026-11-21): cos 0,86, teilweise** — bei 0 % weicht die Wirkung ab |
 | 87 | Filter 1 Env Amount | FilterNEnvAmount | ✅ direct | norm |
@@ -118,7 +118,7 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 | 97 | Filter 2 Type | Filter2Type (parallel) / DigiFormerType (serial) | 🟡 approximation | parallel: own `Filter2Type` like `Filter12Type`; serial: Former model (Nave/PPG/Largo/SVF) |
 | 98 | Filter 2 Cutoff | Filter2CutOff (parallel) / DigiFormerAmount (serial) | 🟡 approximation | cutoff -> Hz calibration; serial via Former |
 | 100 | Filter 2 Resonance | Filter2Reso (parallel) / DigiFormerColor (serial) | 🟡 approximation | calibrated raw/113; serial: reso -> Former Color |
-| 101 | Filter 2 Drive | FX1 Drive (DriveAmount/Gain/DryWet) | 🟡 approximation | as F1: insert, full wet; max drive of F1/F2 wins |
+| 101 | Filter 2 Drive | FX1 Drive (DriveAmount/Gain/DryWet) | 🟡 approximation | as F1: insert, full wet; max drive of F1/F2 wins. 2026-12: always FX1, other FX shift |
 | 102 | Filter 2 Drive Curve | DriveType | 🟡 approximation | as F1 |
 | 106 | Filter 2 Keytrack | Filter2Keytrack | ✅ direct | norm(raw) wie F1; measured cos 0.89 (teilweise) |
 | 107 | Filter 2 Env Amount | FilterNEnvAmount | ✅ direct | norm; measured 0.92–1.0 |
@@ -143,12 +143,27 @@ Legend: ✅ direct (1:1) · 🟡 approximation · ⚠️ mapped with known devia
 
 ## Effect parameters (SDATA 128-159)
 
+**2026-12: 5-slot FX chain.** The Iridium has 5 freely assignable FX slots (FX1–FX5) in a
+serial chain (`Osc → Filter → DF → Amp → FX1 → FX2 → FX3 → FX4 → FX5`). The converter now
+allocates slots by **signal-flow order**: Drive → Modulation (Chorus/Flanger/Phaser) → Delay →
+Reverb. Filter Drive always gets FX1 (insert); all other effects shift to FX2–FX5. Same-type
+contributions merge (Iridium FX params are shared per type, not per slot). Unused slots are
+explicitly cleared to Off.
+
+**Triple FX expansion** (spec 5.6): instead of the old lossy `Triple FX → Chorus` approximation,
+Triple FX now expands to up to 3 targets:
+- p5 Overdrive → FX slot: Drive (`DriveAmount=norm(p5)`)
+- p1/p2/p3 Chorus → FX slot: Chorus (`ChorusSpeed/Depth/DryWet`)
+- p4 Sample&Hold → **DF Bit Crusher** (`DigiFormerType=5.0`, Bits=`DigiFormerAmount=0.0` =
+  display "11.000", Rate=`DigiFormerColor=norm(p4)`) — only when DF is free (Bypass);
+  otherwise → unmapped.
+
 | SDATA | Blofeld parameter | Iridium qpat target | Status | Deviation / Notes |
 |---|---|---|---|---|
-| 128 | Effect 1 Type | FX1Type | 🟡 approximation | Enum v14; Triple FX -> Chorus; watch enum shift (v8/v14/v15, enum scan) |
+| 128 | Effect 1 Type | FX slot by signal-flow prio | 🟡 approximation | 2026-12: 5-slot chain allocator; Triple FX expands to Drive+Chorus+S&H (DF Bit Crusher); watch enum shift (v8/v14/v15, enum scan) |
 | 129 | Effect 1 Mix | DryWet key of the MAPPED type | ✅ direct | 2026-11-18: by type not slot (Chorus->ChorusDryWet, Delay->DelayDryWet, Phaser/Flanger/Drive likewise; **Reverb -> ReverbGain**, A3 2026-11-21) |
-| 130-143 | Effect 1 Parameter 1-14 | per-FX keys | 🟡 approximation | 2026-11-18 per spec 5.2-5.9: Chorus Speed/Depth (p1/p2), Flanger +Feedback p5, Phaser +p5/p6 Center, Overdrive Drive p2/PostGain p3 -> DriveAmount/DriveGain, Clk.Delay Feedback p5/Cutoff p6/Length p11 -> DelayFeed/DelayHiCut/DelaySync+Sync, Reverb Shape/Decay -> ReverbColor/ReverbTime (Time ×1,3, L8 2026-12-01: IR decay ~30 % faster) |
-| 144 | Effect 2 Type | FX2Type | 🟡 approximation | as FX1 |
+| 130-143 | Effect 1 Parameter 1-14 | per-FX keys | 🟡 approximation | 2026-11-18 per spec 5.2-5.9: Chorus Speed/Depth (p1/p2), Flanger +Feedback p5, Phaser +p5/p6 Center, Overdrive Drive p2/PostGain p3 -> DriveAmount/DriveGain, Clk.Delay Feedback p5/Cutoff p6/Length p11 -> DelayFeed/DelayHiCut/DelaySync+Sync, Reverb Shape/Decay -> ReverbColor/ReverbTime (Time ×1,3, L8 2026-12-01: IR decay ~30 % faster). Triple FX (spec 5.6): p1/p2/p3->Chorus, p4->DF Bit Crusher Rate, p5->DriveAmount |
+| 144 | Effect 2 Type | FX slot by signal-flow prio | 🟡 approximation | as FX1 |
 | 145 | Effect 2 Mix | DryWet key of the MAPPED type | ✅ direct | as 129 |
 | 146-159 | Effect 2 Parameter 1-14 | per-FX keys | 🟡 approximation | as 130-143 (Delay: Length p4 free time not mapped; Reverb Shape/Decay -> ReverbColor/ReverbTime) |
 
