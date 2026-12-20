@@ -78,12 +78,15 @@ FX_TYPES = ["Bypass", "Chorus", "Flanger", "Phaser", "Overdrive", "Triple FX",
             "Delay", "Clk.Delay", "Reverb"]
 
 # LFO clocks (4.6): index pairs -> name
+# FIX 2026-12: added missing "1/2." (dotted half) at index 48 per SysEx spec 4.6.
+# The old list was missing this entry, shifting all subsequent clock values
+# by one position (E098 raw=119 was labeled "1/32." instead of correct "1/16").
 LFO_CLOCKS = {}
 _lfo_bars = ["1280", "1152", "1024", "896", "768", "640", "576", "512", "448", "384",
              "320", "288", "256", "224", "192", "160", "144", "128", "112", "96", "80",
              "72", "64", "56", "48", "40", "36", "32", "28", "24", "20", "18", "16",
              "14", "12", "10", "9", "8", "7", "6", "5", "4", "3.5", "3", "2.5", "2",
-             "1.5", "1", "1/1T", "1/2", "1/4.", "1/2T", "1/4", "1/8.", "1/4T", "1/8",
+             "1.5", "1", "1/2.", "1/1T", "1/2", "1/4.", "1/2T", "1/4", "1/8.", "1/4T", "1/8",
              "1/16.", "1/8T", "1/16", "1/32.", "1/16T", "1/32", "1/48"]
 for _i, _b in enumerate(_lfo_bars):
     LFO_CLOCKS[2 * _i] = f"{_b} bars"
